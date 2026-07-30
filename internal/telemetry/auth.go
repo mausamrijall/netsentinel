@@ -17,11 +17,12 @@ type AuthManager struct {
 
 // TokenInfo stores JWT/API token information
 type TokenInfo struct {
-	AgentID   string
-	Token     string
-	ExpiresAt time.Time
-	LastUsed  time.Time
-	Revoked   bool
+	AgentID      string
+	Token        string
+	ExpiresAt    time.Time
+	RefreshToken string
+	LastUsed     time.Time
+	Revoked      bool
 }
 
 // NewAuthManager creates a new auth manager
@@ -70,28 +71,83 @@ func (am *AuthManager) AuthenticateAgent(agentID, providedKey string) error {
 	return nil
 }
 
-// CreateToken creates a new JWT token for an agent
+// CreateToken creates a new JWT token for an agent (1-hour expiration for ephemeral tokens)
 func (am *AuthManager) CreateToken(agentID string, duration time.Duration) (string, error) {
 	if agentID == "" {
 		return "", fmt.Errorf("agent_id required")
 	}
 
+	// Enforce 1-hour maximum for ephemeral tokens
+	if duration > 1*time.Hour {
+		duration = 1 * time.Hour
+	}
+
 	// Generate token (simplified - in production use actual JWT library)
 	token := fmt.Sprintf("token_%d_%s", time.Now().Unix(), agentID)
+	refreshToken := fmt.Sprintf("refresh_%d_%s", time.Now().Unix(), agentID)
 	expiresAt := time.Now().Add(duration)
 
 	am.tokenMu.Lock()
 	defer am.tokenMu.Unlock()
 
 	am.tokens[token] = &TokenInfo{
-		AgentID:   agentID,
-		Token:     token,
-		ExpiresAt: expiresAt,
-		LastUsed:  time.Now(),
-		Revoked:   false,
+		AgentID:      agentID,
+		Token:        token,
+		RefreshToken: refreshToken,
+		ExpiresAt:    expiresAt,
+		LastUsed:     time.Now(),
+		Revoked:      false,
 	}
 
 	return token, nil
+}
+
+// RefreshToken creates a new ephemeral token from a refresh token (with 5-minute grace period)
+func (am *AuthManager) RefreshToken(agentID, oldToken string) (newToken string, expiresAt time.Time, err error) {
+	const gracePeriod = 5 * time.Minute
+	const refreshInterval = 1 * time.Hour
+
+	if agentID == "" || oldToken == "" {
+		return "", time.Time{}, fmt.Errorf("agent_id and token required")
+	}
+
+	am.tokenMu.Lock()
+	defer am.tokenMu.Unlock()
+
+	// Verify old token still valid (within grace period)
+	tokenInfo, ok := am.tokens[oldToken]
+	if !ok {
+		return "", time.Time{}, fmt.Errorf("token not found")
+	}
+
+	if tokenInfo.Revoked {
+		return "", time.Time{}, fmt.Errorf("token revoked")
+	}
+
+	// Check if token is expired beyond grace period
+	if time.Now().After(tokenInfo.ExpiresAt.Add(gracePeriod)) {
+		return "", time.Time{}, fmt.Errorf("token expired beyond grace period")
+	}
+
+	if tokenInfo.AgentID != agentID {
+		return "", time.Time{}, fmt.Errorf("agent_id mismatch")
+	}
+
+	// Issue new token valid for 1 hour
+	newToken = fmt.Sprintf("token_%d_%s", time.Now().Unix(), agentID)
+	newRefreshToken := fmt.Sprintf("refresh_%d_%s", time.Now().Unix(), agentID)
+	newExpiresAt := time.Now().Add(refreshInterval)
+
+	am.tokens[newToken] = &TokenInfo{
+		AgentID:      agentID,
+		Token:        newToken,
+		RefreshToken: newRefreshToken,
+		ExpiresAt:    newExpiresAt,
+		LastUsed:     time.Now(),
+		Revoked:      false,
+	}
+
+	return newToken, newExpiresAt, nil
 }
 
 // ValidateToken verifies a token is valid and not expired
