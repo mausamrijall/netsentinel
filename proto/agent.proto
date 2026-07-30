@@ -1,0 +1,126 @@
+syntax = "proto3";
+
+package netsentinel.agent;
+
+option go_package = "netsentinel/internal/telemetry/pb";
+
+import "google/protobuf/timestamp.proto";
+
+// SocketBinding represents a listening socket on the host
+message SocketBindingProto {
+    string protocol = 1;        // "tcp", "udp", "tcp6", "udp6"
+    string local_addr = 2;      // "127.0.0.1" or "::"
+    uint32 local_port = 3;      // Port number
+    string state = 4;           // "LISTEN"
+    uint64 inode = 5;           // Socket inode
+    uint32 uid = 6;             // Effective UID
+    uint64 rx_queue = 7;        // RX queue size
+    uint64 tx_queue = 8;        // TX queue size
+    int64 timestamp = 9;        // Unix nanoseconds
+}
+
+// ProcessInfo represents process metadata
+message ProcessInfoProto {
+    uint32 pid = 1;
+    uint32 ppid = 2;
+    string comm = 3;
+    string cmdline = 4;
+    string binary_path = 5;
+    uint32 uid = 6;
+    uint32 gid = 7;
+    string user = 8;
+    string cgroup = 9;
+    int64 timestamp = 10;
+}
+
+// SocketSnapshot is a point-in-time inventory of sockets
+message SocketSnapshotProto {
+    string host_id = 1;
+    uint64 sequence_no = 2;
+    int64 timestamp = 3;
+    repeated SocketBindingProto sockets = 4;
+    map<uint32, ProcessInfoProto> processes = 5;
+    string hash = 6;
+}
+
+// Anomaly represents a detected security issue
+message AnomalyProto {
+    string id = 1;
+    string type = 2;            // "unmapped_port", "wildcard_binding", etc.
+    string severity = 3;        // "critical", "high", "medium", "low"
+    double confidence = 4;      // 0.0 - 1.0
+    SocketBindingProto socket = 5;
+    ProcessInfoProto process = 6;
+    uint32 port = 7;
+    string expected_use = 8;
+    int64 first_seen = 9;
+    int64 last_seen = 10;
+    int32 count = 11;
+}
+
+// TelemetryRequest wraps agent telemetry for submission
+message TelemetryRequest {
+    string agent_id = 1;                        // Unique agent identifier
+    string api_token = 2;                       // JWT or API key for auth
+    google.protobuf.Timestamp timestamp = 3;    // Server time when received
+    SocketSnapshotProto snapshot = 4;           // Socket inventory
+    repeated AnomalyProto anomalies = 5;        // Detected anomalies
+    string hostname = 6;                        // Host identifier
+}
+
+// PolicyUpdate represents updated security policy from server
+message PolicyUpdate {
+    string type = 1;                           // "allowlist", "rule", etc.
+    bytes content = 2;                         // Serialized policy data
+    int64 version = 3;                         // Policy version for caching
+}
+
+// TelemetryResponse confirms ingestion and sends policy updates
+message TelemetryResponse {
+    bool success = 1;
+    string message = 2;
+    int64 snapshot_id = 3;                     // ID assigned by server
+    repeated PolicyUpdate policies = 4;        // Policy updates for agent
+    int32 collection_interval_seconds = 5;    // Recommended collection interval
+}
+
+// AgentTelemetryService defines the gRPC API for agent submissions
+service AgentTelemetryService {
+    // SubmitSnapshot receives telemetry from agents
+    rpc SubmitSnapshot(TelemetryRequest) returns (TelemetryResponse);
+
+    // GetPolicy retrieves the latest security policy
+    rpc GetPolicy(PolicyRequest) returns (PolicyResponse);
+
+    // ReportHealth sends periodic health checks
+    rpc ReportHealth(HealthReport) returns (HealthResponse);
+}
+
+// PolicyRequest asks for current policy
+message PolicyRequest {
+    string agent_id = 1;
+    string api_token = 2;
+    int64 last_version = 3;    // Last known version (for caching)
+}
+
+// PolicyResponse delivers policy to agent
+message PolicyResponse {
+    repeated PolicyUpdate policies = 1;
+    int64 version = 2;
+}
+
+// HealthReport periodic agent status check
+message HealthReport {
+    string agent_id = 1;
+    google.protobuf.Timestamp timestamp = 2;
+    int32 memory_mb = 3;
+    int32 cpu_percent = 4;
+    uint64 snapshots_sent = 5;
+    uint64 anomalies_detected = 6;
+}
+
+// HealthResponse acknowledges health check
+message HealthResponse {
+    bool healthy = 1;
+    string message = 2;
+}

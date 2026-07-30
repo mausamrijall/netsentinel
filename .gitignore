@@ -1,0 +1,138 @@
+# Binaries for programs and plugins
+*.exe
+*.exe~
+*.dll
+*.so
+*.so.*
+*.dylib
+
+# Test binary, built with `go test -c`
+*.test
+
+# Output of the go coverage tool, specifically when used with LLM
+*.out
+
+# Dependency directories (remove the comment below to include it)
+vendor/
+
+# Go workspace file
+go.work.sum
+
+# Binaries and builds
+bin/
+build/
+dist/
+release/
+
+# Test coverage
+coverage.out
+*.coverprofile
+*.cover
+
+# IDE-specific files
+.vscode/
+.idea/
+*.swp
+*.swo
+*~
+.DS_Store
+*.iml
+.project
+.classpath
+.settings/
+
+# Build artifacts
+*.o
+*.a
+*.lib
+*.pyc
+__pycache__/
+
+# Environment variables
+.env
+.env.local
+.env.*.local
+
+# Configuration
+config.local.json
+config.local.yaml
+secrets/
+.secrets/
+
+# Logs
+logs/
+*.log
+log/
+
+# Temporary files
+tmp/
+temp/
+*.tmp
+.tmp/
+
+# OS specific
+Thumbs.db
+.DS_Store
+
+# Git
+.git/
+.gitignore
+
+# Database
+*.db
+*.sqlite
+*.sqlite3
+.pgdata/
+
+# Cache
+.cache/
+cache/
+
+# Proto generated files
+proto/**/pb/
+**/*.pb.go
+**/*_pb2.py
+
+# Development
+.dev/
+dev-notes.md
+
+# Docker
+.docker/
+docker-compose.override.yml
+
+# Kubernetes
+kubeconfig.yaml
+.kube/
+
+# Terraform
+.terraform/
+*.tfstate
+*.tfstate.*
+.terraform.lock.hcl
+terraform.tfvars.local
+
+# Node/npm (if using for dashboard)
+node_modules/
+package-lock.json
+.npm/
+
+# Python
+.venv/
+venv/
+ENV/
+env/
+*.egg-info/
+dist/
+build/
+
+# Certificates and keys
+*.pem
+*.key
+*.crt
+*.cert
+!example-*.pem
+
+# CI/CD
+.github/workflows/*.log
+.gitlab-ci-runner/
