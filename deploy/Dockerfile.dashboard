@@ -1,0 +1,38 @@
+# Multi-stage build for Next.js dashboard
+
+FROM node:20-alpine AS builder
+
+WORKDIR /app
+
+# Copy package files
+COPY dashboard/package*.json ./
+
+# Install dependencies
+RUN npm ci
+
+# Copy source code
+COPY dashboard .
+
+# Build Next.js application
+RUN npm run build
+
+# Production stage - use Node runtime for server-side rendering
+FROM node:20-alpine
+
+WORKDIR /app
+
+# Copy package files
+COPY dashboard/package*.json ./
+
+# Install production dependencies only
+RUN npm ci --only=production
+
+# Copy built application
+COPY --from=builder /app/.next ./.next
+COPY --from=builder /app/public ./public
+
+EXPOSE 3000
+
+ENV NODE_ENV production
+
+CMD ["npm", "start"]

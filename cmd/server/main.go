@@ -23,10 +23,11 @@ import (
 
 // AppContainer provides DI for the application
 type AppContainer struct {
-	db           *gorm.DB
+	db              *gorm.DB
 	telemetryServer *telemetry.Server
-	grpcServer   *grpc.Server
-	authManager  *telemetry.AuthManager
+	grpcServer      *grpc.Server
+	httpServer      *telemetry.HTTPServer
+	authManager     *telemetry.AuthManager
 }
 
 // DatabaseProvider creates and configures the database connection
@@ -121,6 +122,29 @@ func TelemetryServerProvider(container *AppContainer) contracts.Provider {
 	}
 }
 
+// HTTPServerProvider creates and configures the REST API HTTP server
+func HTTPServerProvider(container *AppContainer) contracts.Provider {
+	return func(app *framework.Application) {
+		if container.db == nil {
+			log.Fatal("database not initialized")
+		}
+		if container.authManager == nil {
+			log.Fatal("auth manager not initialized")
+		}
+
+		repo := db.NewRepository(container.db)
+		httpPort := getEnv("HTTP_PORT", "8080")
+		httpServer := telemetry.NewHTTPServer(
+			":"+httpPort,
+			repo,
+			container.authManager,
+		)
+
+		container.httpServer = httpServer
+		log.Printf("REST API server configured on port %s\n", httpPort)
+	}
+}
+
 // GRPCServerProvider creates and configures the gRPC server
 func GRPCServerProvider(container *AppContainer) contracts.Provider {
 	return func(app *framework.Application) {
@@ -153,19 +177,27 @@ func main() {
 	app.Bind(DatabaseProvider(container))
 	app.Bind(AuthManagerProvider(container))
 	app.Bind(TelemetryServerProvider(container))
+	app.Bind(HTTPServerProvider(container))
 	app.Bind(GRPCServerProvider(container))
 
 	// Resolve providers
 	app.Make()
 
+	// Start HTTP server
+	go func() {
+		if err := container.httpServer.Start(); err != nil {
+			log.Fatalf("HTTP server error: %v", err)
+		}
+	}()
+
 	// Start gRPC server
-	port := getEnv("GRPC_PORT", "50051")
-	listener, err := net.Listen("tcp", ":"+port)
+	grpcPort := getEnv("GRPC_PORT", "50051")
+	listener, err := net.Listen("tcp", ":"+grpcPort)
 	if err != nil {
-		log.Fatalf("failed to listen on port %s: %v", port, err)
+		log.Fatalf("failed to listen on port %s: %v", grpcPort, err)
 	}
 
-	log.Printf("starting gRPC server on port %s\n", port)
+	log.Printf("starting gRPC server on port %s\n", grpcPort)
 	go func() {
 		if err := container.grpcServer.Serve(listener); err != nil {
 			log.Fatalf("gRPC server error: %v", err)
@@ -191,6 +223,12 @@ func main() {
 	if container.telemetryServer != nil {
 		log.Println("stopping telemetry server...")
 		container.telemetryServer.Stop()
+	}
+
+	// Stop HTTP server
+	if container.httpServer != nil {
+		log.Println("stopping HTTP server...")
+		container.httpServer.Close()
 	}
 
 	// Stop gRPC server

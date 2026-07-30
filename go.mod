@@ -3,6 +3,9 @@ module netsentinel
 go 1.26.5
 
 require (
+	github.com/go-chi/chi/v5 v5.0.11
+	github.com/go-pdf/fpdf v1.4.2
+	github.com/gorilla/websocket v1.5.0
 	github.com/mgo-framework/mgo/contracts v0.0.0
 	github.com/mgo-framework/mgo/framework v0.0.0
 	gorm.io/datatypes v1.2.0

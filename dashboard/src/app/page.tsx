@@ -1,0 +1,39 @@
+'use client'
+
+import { NodeOverview } from '@/components/NodeOverview'
+import { ProcessTopology } from '@/components/ProcessTopology'
+import { AnomalyTimeline } from '@/components/AnomalyTimeline'
+import { AlertCenter } from '@/components/AlertCenter'
+
+export default function Dashboard() {
+  return (
+    <div className="space-y-6">
+      {/* Header */}
+      <div>
+        <h1 className="text-3xl font-bold text-gray-900">Security Monitoring Dashboard</h1>
+        <p className="text-gray-600 mt-1">
+          Real-time visibility into your infrastructure security posture
+        </p>
+      </div>
+
+      {/* Overview Cards */}
+      <NodeOverview />
+
+      {/* Main Grid: Topology + Timeline + Alerts */}
+      <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
+        {/* Left: Topology (2 columns) */}
+        <div className="lg:col-span-2">
+          <ProcessTopology />
+        </div>
+
+        {/* Right: Alerts (1 column) */}
+        <div>
+          <AlertCenter />
+        </div>
+      </div>
+
+      {/* Timeline */}
+      <AnomalyTimeline />
+    </div>
+  )
+}

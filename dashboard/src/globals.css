@@ -1,0 +1,81 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+* {
+  @apply box-border;
+}
+
+html {
+  scroll-behavior: smooth;
+}
+
+body {
+  @apply bg-gray-50;
+}
+
+/* WebSocket connection status indicator */
+.ws-connected::before {
+  @apply absolute top-3 right-3 w-2 h-2 bg-green-500 rounded-full animate-pulse;
+  content: '';
+}
+
+.ws-disconnected::before {
+  @apply absolute top-3 right-3 w-2 h-2 bg-red-500 rounded-full;
+  content: '';
+}
+
+/* Alert severity styling */
+.alert-critical {
+  @apply border-l-4 border-critical bg-red-50;
+}
+
+.alert-high {
+  @apply border-l-4 border-high bg-orange-50;
+}
+
+.alert-medium {
+  @apply border-l-4 border-medium bg-yellow-50;
+}
+
+.alert-low {
+  @apply border-l-4 border-low bg-green-50;
+}
+
+/* Severity badge */
+.badge-critical {
+  @apply inline-block px-2 py-1 text-xs font-semibold rounded bg-critical text-white;
+}
+
+.badge-high {
+  @apply inline-block px-2 py-1 text-xs font-semibold rounded bg-high text-white;
+}
+
+.badge-medium {
+  @apply inline-block px-2 py-1 text-xs font-semibold rounded bg-medium text-white;
+}
+
+.badge-low {
+  @apply inline-block px-2 py-1 text-xs font-semibold rounded bg-low text-white;
+}
+
+/* Loading skeleton */
+@keyframes shimmer {
+  0% {
+    background-position: -1000px 0;
+  }
+  100% {
+    background-position: 1000px 0;
+  }
+}
+
+.animate-shimmer {
+  animation: shimmer 2s infinite;
+  background: linear-gradient(
+    to right,
+    #f0f0f0 8%,
+    #f9f9f9 18%,
+    #f0f0f0 33%
+  );
+  background-size: 800px 104px;
+}
