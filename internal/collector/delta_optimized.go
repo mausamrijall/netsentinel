@@ -11,7 +11,8 @@ import (
 // Maintains same deterministic output through canonical field ordering
 func computeSnapshotHashOptimized(snap *SocketSnapshot) string {
 	if snap == nil {
-		return sha256.Sum256(nil)[:]
+		h := sha256.Sum256(nil)
+		return hex.EncodeToString(h[:])
 	}
 
 	h := sha256.New()
@@ -24,16 +25,12 @@ func computeSnapshotHashOptimized(snap *SocketSnapshot) string {
 		h.Write([]byte("\x00")) // Separator
 
 		// Address (string)
-		h.Write([]byte(socket.Address))
+		h.Write([]byte(socket.LocalAddr))
 		h.Write([]byte("\x00")) // Separator
 
 		// LocalPort (uint16)
 		portBytes := make([]byte, 2)
 		binary.BigEndian.PutUint16(portBytes, socket.LocalPort)
-		h.Write(portBytes)
-
-		// RemotePort (uint16)
-		binary.BigEndian.PutUint16(portBytes, socket.RemotePort)
 		h.Write(portBytes)
 
 		// State (string)
@@ -50,11 +47,12 @@ func computeSnapshotHashOptimized(snap *SocketSnapshot) string {
 		binary.BigEndian.PutUint64(inodeBytes, socket.Inode)
 		h.Write(inodeBytes)
 
-		// Queue sizes
-		binary.BigEndian.PutUint32(uidBytes, socket.TxQueue)
-		h.Write(uidBytes)
-		binary.BigEndian.PutUint32(uidBytes, socket.RxQueue)
-		h.Write(uidBytes)
+		// Queue sizes (uint64)
+		queueBytes := make([]byte, 8)
+		binary.BigEndian.PutUint64(queueBytes, socket.TxQueue)
+		h.Write(queueBytes)
+		binary.BigEndian.PutUint64(queueBytes, socket.RxQueue)
+		h.Write(queueBytes)
 
 		h.Write([]byte("\x01")) // Socket end separator
 	}

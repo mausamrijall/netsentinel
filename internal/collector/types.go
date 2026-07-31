@@ -2,15 +2,36 @@ package collector
 
 // SocketBinding represents a single listening socket endpoint
 type SocketBinding struct {
-	Protocol  string // "tcp", "udp", "tcp6", "udp6"
-	LocalAddr string // "127.0.0.1" or "::" for IPv6
-	LocalPort uint16 // 8080, 443, etc.
+	Protocol  string // "tcp", "udp", "tcp6", "udp6", "unix"
+	LocalAddr string // "127.0.0.1" or "::" for IPv6, or "/var/run/socket" for unix
+	LocalPort uint16 // 8080, 443, etc. (0 for unix sockets)
 	State     string // "LISTEN"
 	Inode     uint64 // FS inode number
 	UID       uint32 // Effective user ID
 	RxQueue   uint64 // Receive queue size
 	TxQueue   uint64 // Transmit queue size
 	Timestamp int64  // Unix nanoseconds
+}
+
+// UnixSocketType represents the type of Unix domain socket
+type UnixSocketType string
+
+const (
+	UnixDgram   UnixSocketType = "DGRAM"   // Datagram socket
+	UnixStream  UnixSocketType = "STREAM"  // Stream socket
+	UnixSeqpacket UnixSocketType = "SEQPACKET" // Sequenced packet socket
+)
+
+// UnixSocketBinding represents a Unix domain socket
+type UnixSocketBinding struct {
+	Path      string         // Socket path (e.g., "/var/run/docker.sock")
+	Type      UnixSocketType // DGRAM, STREAM, SEQPACKET
+	State     string         // Socket state (LISTEN, ESTAB, etc.)
+	Inode     uint64         // FS inode number (for process correlation)
+	UID       uint32         // Effective user ID
+	RxQueue   uint64         // Receive queue size (in /proc format)
+	TxQueue   uint64         // Transmit queue size (in /proc format)
+	Timestamp int64          // Unix nanoseconds
 }
 
 // ProcessInfo represents metadata about a process
