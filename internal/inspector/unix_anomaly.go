@@ -159,10 +159,22 @@ func isDockerSocket(path string) bool {
 func isDockerAllowlisted(proc collector.ProcessInfo, allowlist []AllowlistEntry) bool {
 	// Docker socket should only be accessible to docker daemon and specifically
 	// allowlisted processes (e.g., dockerd, docker CLI in containers)
+
+	// Check if process binary path matches allowlisted Docker paths
+	allowedDockerBinaries := map[string]bool{
+		"/usr/bin/dockerd":        true,
+		"/usr/bin/docker":         true,
+		"/usr/local/bin/docker":   true,
+		"/usr/local/bin/dockerd":  true,
+	}
+
+	if !allowedDockerBinaries[proc.BinaryPath] {
+		return false
+	}
+
+	// Process is in Docker binary allowlist, verify user matches
 	for _, entry := range allowlist {
-		if entry.BinaryPath == "/usr/bin/dockerd" ||
-			entry.BinaryPath == "/usr/bin/docker" ||
-			entry.BinaryPath == "/usr/local/bin/docker" {
+		if entry.BinaryPath == proc.BinaryPath || entry.BinaryPath == "*" {
 			if entry.User == "*" || entry.User == proc.User {
 				return true
 			}
