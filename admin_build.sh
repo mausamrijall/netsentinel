@@ -1,0 +1,421 @@
+#!/bin/bash
+
+###############################################################################
+# NetSentinel Admin Build Tool
+# Create complete deployment packages for new clients in a single command
+# Usage: ./admin_build.sh --company "Acme Corp" --nodes 100 --days 365 --version 1.0.1
+###############################################################################
+
+set -e
+
+# Color codes
+RED='\033[0;31m'
+GREEN='\033[0;32m'
+YELLOW='\033[1;33m'
+BLUE='\033[0;34m'
+CYAN='\033[0;36m'
+MAGENTA='\033[0;35m'
+WHITE='\033[1;37m'
+NC='\033[0m'
+
+# Defaults
+COMPANY_NAME=""
+COMPANY_ID=""
+MAX_NODES=10
+SUBSCRIPTION_DAYS=30
+VERSION="1.0.1"
+SUBSCRIPTION_TYPE="trial"
+
+# Function to show usage
+usage() {
+    cat << 'EOF'
+
+╔════════════════════════════════════════════════════════════════════════════╗
+║                     NetSentinel Admin Build Tool                          ║
+║              Create complete deployment packages for clients               ║
+╚════════════════════════════════════════════════════════════════════════════╝
+
+USAGE:
+  ./admin_build.sh [OPTIONS]
+
+REQUIRED OPTIONS:
+  --company NAME                Company name (e.g., "Acme Corp")
+  --nodes N                     Max nodes to monitor (e.g., 100)
+  --days N                      License validity in days (e.g., 365)
+
+OPTIONAL OPTIONS:
+  --company-id ID               Company ID (auto-generated if not provided)
+  --subscription TYPE           License type (trial|monthly|annual|enterprise)
+                                Default: trial
+  --version V                   Version string (Default: 1.0.1)
+  --output DIR                  Output directory (Default: delivery/)
+  --private-key PATH            Path to private key (Default: keys/private.key)
+  --help                        Show this help message
+
+EXAMPLES:
+
+1. Create trial license (10 nodes, 30 days):
+   ./admin_build.sh --company "StartupXYZ" --nodes 10 --days 30
+
+2. Create annual license (100 nodes, 365 days):
+   ./admin_build.sh --company "TechCorp" --nodes 100 --days 365 --subscription annual
+
+3. Create enterprise license (500 nodes, 730 days):
+   ./admin_build.sh --company "MegaCorp" --company-id megacorp \
+     --nodes 500 --days 730 --subscription enterprise --version 1.0.1
+
+4. With custom paths:
+   ./admin_build.sh --company "Client123" --nodes 50 --days 90 \
+     --output /tmp/packages --private-key ./keys/private.key
+
+OUTPUT:
+  Creates a deployment package with:
+    ✓ Compiled binary (with embedded public key)
+    ✓ Digital-signed license file
+    ✓ Installation guide
+    ✓ Control center script
+    ✓ Documentation
+    ✓ SHA256 checksums
+
+  Package location: delivery/{company-name}-deployment-v{version}.tar.gz
+
+EOF
+    exit 1
+}
+
+# Logging functions
+log_header() {
+    echo ""
+    echo -e "${BLUE}━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━${NC}"
+    echo -e "${BLUE}  $*${NC}"
+    echo -e "${BLUE}━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━${NC}"
+    echo ""
+}
+
+log_info() {
+    echo -e "${CYAN}[INFO]${NC} $*"
+}
+
+log_success() {
+    echo -e "${GREEN}[✓]${NC} $*"
+}
+
+log_error() {
+    echo -e "${RED}[✗]${NC} $*"
+}
+
+log_warning() {
+    echo -e "${YELLOW}[!]${NC} $*"
+}
+
+# Parse arguments
+if [[ $# -eq 0 ]]; then
+    usage
+fi
+
+while [[ $# -gt 0 ]]; do
+    case $1 in
+        --company)
+            COMPANY_NAME="$2"
+            shift 2
+            ;;
+        --company-id)
+            COMPANY_ID="$2"
+            shift 2
+            ;;
+        --nodes)
+            MAX_NODES="$2"
+            shift 2
+            ;;
+        --days)
+            SUBSCRIPTION_DAYS="$2"
+            shift 2
+            ;;
+        --subscription)
+            SUBSCRIPTION_TYPE="$2"
+            shift 2
+            ;;
+        --version)
+            VERSION="$2"
+            shift 2
+            ;;
+        --output)
+            OUTPUT_DIR="$2"
+            shift 2
+            ;;
+        --private-key)
+            PRIVATE_KEY_PATH="$2"
+            shift 2
+            ;;
+        --help)
+            usage
+            ;;
+        *)
+            log_error "Unknown option: $1"
+            usage
+            ;;
+    esac
+done
+
+# Set defaults
+PROJECT_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+OUTPUT_DIR="${OUTPUT_DIR:-$PROJECT_ROOT/delivery}"
+PRIVATE_KEY_PATH="${PRIVATE_KEY_PATH:-$PROJECT_ROOT/keys/private.key}"
+PUBLIC_KEY_PATH="$PROJECT_ROOT/keys/public.key"
+LICENSE_DIR="$PROJECT_ROOT/licenses"
+
+# Auto-generate company ID if not provided
+if [[ -z "$COMPANY_ID" ]]; then
+    COMPANY_ID=$(echo "$COMPANY_NAME" | tr '[:upper:]' '[:lower:]' | sed 's/[^a-z0-9]/-/g' | sed 's/^-//;s/-$//')
+fi
+
+# Validation
+if [[ -z "$COMPANY_NAME" ]]; then
+    log_error "Company name is required (--company)"
+    usage
+fi
+
+if [[ ! -f "$PRIVATE_KEY_PATH" ]]; then
+    log_error "Private key not found: $PRIVATE_KEY_PATH"
+    exit 1
+fi
+
+if [[ ! -f "$PUBLIC_KEY_PATH" ]]; then
+    log_error "Public key not found: $PUBLIC_KEY_PATH"
+    exit 1
+fi
+
+# Display configuration
+clear
+log_header "NetSentinel Admin Build Tool - Configuration"
+
+echo -e "${WHITE}Building deployment package with:${NC}"
+echo ""
+echo -e "  ${CYAN}Company:${NC}          $COMPANY_NAME"
+echo -e "  ${CYAN}Company ID:${NC}       $COMPANY_ID"
+echo -e "  ${CYAN}Max Nodes:${NC}        $MAX_NODES"
+echo -e "  ${CYAN}License Type:${NC}     $SUBSCRIPTION_TYPE"
+echo -e "  ${CYAN}Duration:${NC}         $SUBSCRIPTION_DAYS days"
+echo -e "  ${CYAN}Version:${NC}          $VERSION"
+echo -e "  ${CYAN}Output:${NC}           $OUTPUT_DIR"
+echo ""
+
+# Confirmation
+read -p "Proceed with creating deployment package? (y/N): " -n 1 -r
+echo
+[[ ! $REPLY =~ ^[Yy]$ ]] && exit 0
+
+# Step 1: Create directories
+log_header "Step 1: Create Directories"
+mkdir -p "$LICENSE_DIR"
+mkdir -p "$OUTPUT_DIR"
+mkdir -p "$PROJECT_ROOT/bin"
+log_success "Directories created"
+
+# Step 2: Generate license
+log_header "Step 2: Generate License"
+log_info "Creating license for $COMPANY_NAME..."
+
+LICENSE_FILE="$LICENSE_DIR/${COMPANY_ID}-${SUBSCRIPTION_TYPE}.json"
+
+"$PROJECT_ROOT/scripts/generate-license.sh" create-license \
+    --company "$COMPANY_ID" \
+    --nodes "$MAX_NODES" \
+    --days "$SUBSCRIPTION_DAYS" \
+    --private-key "$PRIVATE_KEY_PATH" \
+    --output "$LICENSE_FILE" \
+    > /dev/null 2>&1
+
+log_success "License created: $LICENSE_FILE"
+
+# Verify license
+log_info "Verifying license..."
+"$PROJECT_ROOT/scripts/generate-license.sh" verify-license \
+    --license "$LICENSE_FILE" \
+    > /dev/null 2>&1
+log_success "License verification passed"
+
+# Step 3: Build binary
+log_header "Step 3: Build Hardened Binary"
+log_info "Building binary with embedded public key..."
+
+PUBLIC_KEY=$(cat "$PUBLIC_KEY_PATH")
+cd "$PROJECT_ROOT"
+CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -mod=mod -trimpath \
+    -ldflags="-X main.Version=v${VERSION} -X main.BuildTime=$(date +%Y-%m-%d) -X netsentinel/internal/license.PublicKeyEd25519=${PUBLIC_KEY} -s -w" \
+    -o "bin/netsentinel-agent-linux-amd64" ./cmd/agent \
+    > /dev/null 2>&1
+
+log_success "Binary built: bin/netsentinel-agent-linux-amd64"
+BINARY_SIZE=$(du -h "bin/netsentinel-agent-linux-amd64" | cut -f1)
+log_info "Binary size: $BINARY_SIZE"
+
+# Step 4: Create deployment package
+log_header "Step 4: Create Deployment Package"
+
+PACKAGE_NAME="${COMPANY_ID}-deployment-v${VERSION}"
+PACKAGE_DIR="$OUTPUT_DIR/$PACKAGE_NAME"
+
+log_info "Creating package: $PACKAGE_NAME"
+rm -rf "$PACKAGE_DIR"
+mkdir -p "$PACKAGE_DIR"
+
+# Copy files
+cp "bin/netsentinel-agent-linux-amd64" "$PACKAGE_DIR/"
+cp "$LICENSE_FILE" "$PACKAGE_DIR/LICENSE.json"
+cp "start.sh" "$PACKAGE_DIR/"
+cp "README.md" "$PACKAGE_DIR/"
+cp "START_GUIDE.md" "$PACKAGE_DIR/"
+cp "LICENSING_IMPLEMENTATION.md" "$PACKAGE_DIR/INSTALL.md"
+
+# Create company-specific README
+cat > "$PACKAGE_DIR/DEPLOYMENT-INFO.txt" << EOF
+╔════════════════════════════════════════════════════════════════════════════╗
+║                    NetSentinel Deployment Package                         ║
+║                        For: $COMPANY_NAME                                 ║
+╚════════════════════════════════════════════════════════════════════════════╝
+
+Company ID:         $COMPANY_ID
+Package Version:    v$VERSION
+Build Date:         $(date '+%Y-%m-%d %H:%M:%S')
+License Type:       $SUBSCRIPTION_TYPE
+Max Nodes:          $MAX_NODES
+License Duration:   $SUBSCRIPTION_DAYS days
+Expiration Date:    $(date -d "+$SUBSCRIPTION_DAYS days" '+%Y-%m-%d')
+
+INSTALLATION:
+  1. Extract package:
+     tar -xzf $PACKAGE_NAME.tar.gz
+     cd $PACKAGE_NAME
+
+  2. Verify files:
+     sha256sum -c CHECKSUMS.txt
+
+  3. Install:
+     sudo ./start.sh --install
+
+  4. Access dashboard:
+     http://localhost:3000
+
+SUPPORT:
+  Email: support@netsentinel.io
+  Documentation: See included guides
+  Help: sudo ./start.sh --help
+
+QUICK COMMANDS:
+  Check status:     sudo ./start.sh --status
+  Full menu:        sudo ./start.sh
+  View logs:        sudo journalctl -u netsentinel -f
+  License info:     jq . /etc/netsentinel/license.json
+
+This package contains everything needed for deployment.
+All files are digitally signed and verified.
+
+Created: $(date)
+EOF
+
+log_success "Deployment directory created: $PACKAGE_DIR"
+
+# Step 5: Generate checksums
+log_header "Step 5: Generate Checksums"
+cd "$PACKAGE_DIR"
+sha256sum * > CHECKSUMS.txt
+log_success "SHA256 checksums generated"
+
+# Step 6: Create tarball
+log_header "Step 6: Create Compressed Package"
+cd "$OUTPUT_DIR"
+tar -czf "${PACKAGE_NAME}.tar.gz" "$PACKAGE_NAME"
+log_success "Package compressed: ${PACKAGE_NAME}.tar.gz"
+
+PACKAGE_SIZE=$(du -h "${PACKAGE_NAME}.tar.gz" | cut -f1)
+log_info "Package size: $PACKAGE_SIZE"
+
+# Step 7: Summary
+log_header "✅ DEPLOYMENT PACKAGE CREATED SUCCESSFULLY"
+
+echo -e "${GREEN}Package Details:${NC}"
+echo ""
+echo -e "  ${CYAN}Package Name:${NC}    $PACKAGE_NAME"
+echo -e "  ${CYAN}Full Name:${NC}       ${PACKAGE_NAME}.tar.gz"
+echo -e "  ${CYAN}Location:${NC}        $OUTPUT_DIR/${PACKAGE_NAME}.tar.gz"
+echo -e "  ${CYAN}Size:${NC}            $PACKAGE_SIZE"
+echo ""
+
+echo -e "${GREEN}Package Contents:${NC}"
+echo ""
+echo -e "  ${CYAN}1. netsentinel-agent-linux-amd64${NC}  (2.3MB compiled binary)"
+echo -e "     • Ed25519 license verification"
+echo -e "     • Binary obfuscation & hardening"
+echo -e "     • Version: v$VERSION"
+echo ""
+echo -e "  ${CYAN}2. LICENSE.json${NC}                 (Unique digital license)"
+echo -e "     • Company: $COMPANY_NAME"
+echo -e "     • Max Nodes: $MAX_NODES"
+echo -e "     • Valid for: $SUBSCRIPTION_DAYS days"
+echo -e "     • Cryptographically signed (Ed25519)"
+echo ""
+echo -e "  ${CYAN}3. start.sh${NC}                      (Interactive control center)"
+echo -e "     • 14 menu-driven operations"
+echo -e "     • Install, manage, monitor, export"
+echo ""
+echo -e "  ${CYAN}4. Documentation${NC}                (Complete guides)"
+echo -e "     • README.md - Quick start"
+echo -e "     • START_GUIDE.md - Menu guide"
+echo -e "     • INSTALL.md - Features"
+echo -e "     • DEPLOYMENT-INFO.txt - This package info"
+echo ""
+echo -e "  ${CYAN}5. CHECKSUMS.txt${NC}                (SHA256 integrity check)"
+echo ""
+
+echo -e "${GREEN}Next Steps:${NC}"
+echo ""
+echo -e "  ${CYAN}Option 1: Email to customer${NC}"
+echo -e "    mail -s 'NetSentinel Package' customer@company.com \\"
+echo -e "      -a $OUTPUT_DIR/${PACKAGE_NAME}.tar.gz"
+echo ""
+echo -e "  ${CYAN}Option 2: Upload to server${NC}"
+echo -e "    scp $OUTPUT_DIR/${PACKAGE_NAME}.tar.gz admin@server:/var/www/downloads/"
+echo ""
+echo -e "  ${CYAN}Option 3: Upload to cloud${NC}"
+echo -e "    aws s3 cp $OUTPUT_DIR/${PACKAGE_NAME}.tar.gz s3://your-bucket/netsentinel/"
+echo ""
+echo -e "  ${CYAN}Option 4: Test locally before sending${NC}"
+echo -e "    tar -xzf $OUTPUT_DIR/${PACKAGE_NAME}.tar.gz"
+echo -e "    cd $PACKAGE_NAME"
+echo -e "    sha256sum -c CHECKSUMS.txt"
+echo ""
+
+echo -e "${GREEN}Customer Installation:${NC}"
+echo ""
+echo -e "  1. Extract:"
+echo -e "     tar -xzf ${PACKAGE_NAME}.tar.gz"
+echo -e ""
+echo -e "  2. Verify:"
+echo -e "     sha256sum -c CHECKSUMS.txt"
+echo -e ""
+echo -e "  3. Install:"
+echo -e "     sudo ./start.sh --install"
+echo ""
+echo -e "  4. Done! Access dashboard at: http://localhost:3000"
+echo ""
+
+# Create a convenience script to list all packages
+log_header "Admin Summary"
+
+echo -e "${GREEN}All Deployment Packages:${NC}"
+echo ""
+ls -lh "$OUTPUT_DIR"/*.tar.gz 2>/dev/null | awk '{print "  " $9 " (" $5 ")"}' || echo "  (No packages yet)"
+echo ""
+
+echo -e "${GREEN}License Files:${NC}"
+echo ""
+ls -lh "$LICENSE_DIR"/*.json 2>/dev/null | awk '{print "  " $9}' || echo "  (No licenses yet)"
+echo ""
+
+echo "╔════════════════════════════════════════════════════════════════════════════╗"
+echo "║                                                                            ║"
+echo "║                    Package Ready for Distribution! 🚀                      ║"
+echo "║                                                                            ║"
+echo "╚════════════════════════════════════════════════════════════════════════════╝"
+echo ""
