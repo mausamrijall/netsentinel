@@ -260,13 +260,29 @@ log_info "Creating package: $PACKAGE_NAME"
 rm -rf "$PACKAGE_DIR"
 mkdir -p "$PACKAGE_DIR"
 
-# Copy files
+# Copy binary and license
 cp "bin/netsentinel-agent-linux-amd64" "$PACKAGE_DIR/"
 cp "$LICENSE_FILE" "$PACKAGE_DIR/LICENSE.json"
+
+# Copy control center
 cp "start.sh" "$PACKAGE_DIR/"
-cp "README.md" "$PACKAGE_DIR/"
-cp "START_GUIDE.md" "$PACKAGE_DIR/"
-cp "LICENSING_IMPLEMENTATION.md" "$PACKAGE_DIR/INSTALL.md"
+
+# Create Documentation folder
+mkdir -p "$PACKAGE_DIR/Documentation"
+
+# Copy all documentation files
+cp "README.md" "$PACKAGE_DIR/Documentation/00-README.md"
+cp "START_GUIDE.md" "$PACKAGE_DIR/Documentation/01-CONTROL-CENTER-GUIDE.md"
+cp "LICENSING_IMPLEMENTATION.md" "$PACKAGE_DIR/Documentation/02-FEATURES-GUIDE.md"
+cp "API_GUIDE.md" "$PACKAGE_DIR/Documentation/03-API-GUIDE.md"
+cp "DASHBOARD_GUIDE.md" "$PACKAGE_DIR/Documentation/04-DASHBOARD-GUIDE.md"
+cp "ADMIN_GUIDE.md" "$PACKAGE_DIR/Documentation/05-ADMIN-GUIDE.md"
+cp "QUICK-START.md" "$PACKAGE_DIR/Documentation/06-QUICK-REFERENCE.md"
+
+# Create quick-start symlinks for convenience
+ln -sf Documentation/00-README.md "$PACKAGE_DIR/README.md"
+ln -sf Documentation/01-CONTROL-CENTER-GUIDE.md "$PACKAGE_DIR/START_GUIDE.md"
+ln -sf Documentation/02-FEATURES-GUIDE.md "$PACKAGE_DIR/INSTALL.md"
 
 # Create company-specific README
 cat > "$PACKAGE_DIR/DEPLOYMENT-INFO.txt" << EOF
@@ -322,14 +338,32 @@ cd "$PACKAGE_DIR"
 sha256sum * > CHECKSUMS.txt
 log_success "SHA256 checksums generated"
 
-# Step 6: Create tarball
-log_header "Step 6: Create Compressed Package"
-cd "$OUTPUT_DIR"
-tar -czf "${PACKAGE_NAME}.tar.gz" "$PACKAGE_NAME"
-log_success "Package compressed: ${PACKAGE_NAME}.tar.gz"
+# Step 6: Create compressed packages (tar.gz and zip)
+log_header "Step 6: Create Compressed Packages"
 
-PACKAGE_SIZE=$(du -h "${PACKAGE_NAME}.tar.gz" | cut -f1)
-log_info "Package size: $PACKAGE_SIZE"
+cd "$OUTPUT_DIR"
+
+# Create tar.gz
+log_info "Creating tar.gz package..."
+tar -czf "${PACKAGE_NAME}.tar.gz" "$PACKAGE_NAME"
+log_success "Created: ${PACKAGE_NAME}.tar.gz"
+
+TAR_SIZE=$(du -h "${PACKAGE_NAME}.tar.gz" | cut -f1)
+log_info "  Size: $TAR_SIZE"
+
+# Create zip (if zip command available)
+if command -v zip &> /dev/null; then
+    log_info "Creating ZIP package..."
+    zip -r -q "${PACKAGE_NAME}.zip" "$PACKAGE_NAME"
+    log_success "Created: ${PACKAGE_NAME}.zip"
+
+    ZIP_SIZE=$(du -h "${PACKAGE_NAME}.zip" | cut -f1)
+    log_info "  Size: $ZIP_SIZE"
+    BOTH_PACKAGES=true
+else
+    log_warning "zip command not found - only tar.gz created"
+    BOTH_PACKAGES=false
+fi
 
 # Step 7: Summary
 log_header "✅ DEPLOYMENT PACKAGE CREATED SUCCESSFULLY"
@@ -337,9 +371,14 @@ log_header "✅ DEPLOYMENT PACKAGE CREATED SUCCESSFULLY"
 echo -e "${GREEN}Package Details:${NC}"
 echo ""
 echo -e "  ${CYAN}Package Name:${NC}    $PACKAGE_NAME"
-echo -e "  ${CYAN}Full Name:${NC}       ${PACKAGE_NAME}.tar.gz"
-echo -e "  ${CYAN}Location:${NC}        $OUTPUT_DIR/${PACKAGE_NAME}.tar.gz"
-echo -e "  ${CYAN}Size:${NC}            $PACKAGE_SIZE"
+echo -e "  ${CYAN}Location:${NC}        $OUTPUT_DIR/"
+echo ""
+echo -e "  ${GREEN}Available Formats:${NC}"
+echo -e "    • ${CYAN}${PACKAGE_NAME}.tar.gz${NC}   ($TAR_SIZE)"
+
+if [ "$BOTH_PACKAGES" = true ]; then
+    echo -e "    • ${CYAN}${PACKAGE_NAME}.zip${NC}      ($ZIP_SIZE)"
+fi
 echo ""
 
 echo -e "${GREEN}Package Contents:${NC}"
@@ -359,13 +398,22 @@ echo -e "  ${CYAN}3. start.sh${NC}                      (Interactive control cen
 echo -e "     • 14 menu-driven operations"
 echo -e "     • Install, manage, monitor, export"
 echo ""
-echo -e "  ${CYAN}4. Documentation${NC}                (Complete guides)"
-echo -e "     • README.md - Quick start"
-echo -e "     • START_GUIDE.md - Menu guide"
-echo -e "     • INSTALL.md - Features"
-echo -e "     • DEPLOYMENT-INFO.txt - This package info"
+echo -e "  ${CYAN}4. Documentation/${NC}                (Complete organized guides)"
+echo -e "     • 00-README.md"
+echo -e "     • 01-CONTROL-CENTER-GUIDE.md"
+echo -e "     • 02-FEATURES-GUIDE.md"
+echo -e "     • 03-API-GUIDE.md (New! API endpoint reference)"
+echo -e "     • 04-DASHBOARD-GUIDE.md (New! Web UI guide)"
+echo -e "     • 05-ADMIN-GUIDE.md (Admin operations)"
+echo -e "     • 06-QUICK-REFERENCE.md"
 echo ""
 echo -e "  ${CYAN}5. CHECKSUMS.txt${NC}                (SHA256 integrity check)"
+echo ""
+echo -e "${YELLOW}Quick Links:${NC}"
+echo -e "  • Start here: Documentation/00-README.md"
+echo -e "  • Control center: Documentation/01-CONTROL-CENTER-GUIDE.md"
+echo -e "  • API endpoints: Documentation/03-API-GUIDE.md"
+echo -e "  • Dashboard setup: Documentation/04-DASHBOARD-GUIDE.md"
 echo ""
 
 echo -e "${GREEN}Next Steps:${NC}"
