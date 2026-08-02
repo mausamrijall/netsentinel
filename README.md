@@ -2,6 +2,23 @@
 
 **Zero-dependency, high-performance Linux security monitoring system that detects shadow API endpoints, unmapped internal ports, and unauthorized socket execution bypassing reverse proxies.**
 
+---
+
+## 🚀 Quick Start Navigation
+
+### **📖 Getting Started?** → [guide/README.md](guide/README.md)
+- **[GETTING_STARTED.md](guide/GETTING_STARTED.md)** — Complete 5-10 min quickstart with copy-paste commands
+- **[LOCAL_LICENSE_GUIDE.md](guide/LOCAL_LICENSE_GUIDE.md)** — Testing & verification scenarios
+- **[DEPLOYMENT_READY.md](guide/DEPLOYMENT_READY.md)** — Production deployment checklist
+
+### **📚 Reference Documentation?** → [docs/README.md](docs/README.md)
+- **Architecture & Design** — Whitepaper, licensing, system design
+- **Security & Compliance** — Audit reports, security analysis
+- **Implementation Phases** — Phase 1-4 completion documentation
+- **Planning & Roadmap** — Future optimizations, enterprise features
+
+---
+
 ## Project Vision
 
 NetSentinel is a lightweight, open-source security agent that runs on Linux hosts to monitor process-level execution, active socket bindings, and network traffic directly from the host environment. It correlates socket activity against declared Nginx routes to identify:

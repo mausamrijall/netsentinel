@@ -6,6 +6,7 @@ set -e
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 PROJECT_ROOT="$(dirname "$SCRIPT_DIR")"
+UTILITY_PATH="${PROJECT_ROOT}/bin/license-util"
 
 # Color codes
 RED='\033[0;31m'
@@ -43,254 +44,64 @@ Examples:
     --output license.json
 
   # Verify a license
-  $0 verify-license \\
-    --license license.json \\
-    --public-key ./keys/public.key
+  $0 verify-license --license license.json
 
 EOF
 }
 
+# Build utility if it doesn't exist
+build_utility() {
+    if [ ! -f "$UTILITY_PATH" ]; then
+        echo -e "${BLUE}Building license utility...${NC}"
+        mkdir -p "${PROJECT_ROOT}/bin"
+        cd "${PROJECT_ROOT}"
+        go build -o "$UTILITY_PATH" ./cmd/license-util
+        echo -e "${GREEN}✓ Utility built${NC}"
+    fi
+}
+
+# Check if utility is available
+ensure_utility() {
+    build_utility
+
+    if [ ! -f "$UTILITY_PATH" ]; then
+        echo -e "${RED}Error: Could not build license utility${NC}"
+        echo "Please ensure Go is installed and you're in the project directory"
+        exit 1
+    fi
+}
+
 # Generate Ed25519 key pair
 generate_keys() {
-    echo -e "${BLUE}Generating Ed25519 Key Pair...${NC}"
+    ensure_utility
 
     KEYS_DIR="${PROJECT_ROOT}/keys"
     mkdir -p "${KEYS_DIR}"
 
-    # Use Go to generate keys
-    go run - "${KEYS_DIR}" << 'GOCODE'
-package main
-
-import (
-	"encoding/base64"
-	"fmt"
-	"os"
-	"netsentinel/internal/license"
-)
-
-func main() {
-	keysDir := os.Args[1]
-
-	// Generate key pair
-	pub, priv, err := license.GenerateKeyPair()
-	if err != nil {
-		fmt.Fprintf(os.Stderr, "Failed to generate keys: %v\n", err)
-		os.Exit(1)
-	}
-
-	// Write public key
-	pubFile := keysDir + "/public.key"
-	if err := os.WriteFile(pubFile, []byte(pub), 0644); err != nil {
-		fmt.Fprintf(os.Stderr, "Failed to write public key: %v\n", err)
-		os.Exit(1)
-	}
-	fmt.Printf("Public key:  %s\n", pubFile)
-
-	// Write private key (restricted permissions)
-	privFile := keysDir + "/private.key"
-	if err := os.WriteFile(privFile, []byte(priv), 0600); err != nil {
-		fmt.Fprintf(os.Stderr, "Failed to write private key: %v\n", err)
-		os.Exit(1)
-	}
-	fmt.Printf("Private key: %s (mode 0600)\n", privFile)
-
-	// Display keys for reference
-	fmt.Printf("\nPublic Key (base64):\n%s\n\n", pub)
-	fmt.Printf("Private Key (base64, keep secret):\n%s\n", priv)
-
-	// Instructions
-	fmt.Printf("\n%s[!] KEEP THE PRIVATE KEY SECRET [!]%s\n", string([]byte{27}), string([]byte{27}))
-	fmt.Printf("Use -X internal/license.PublicKeyEd25519=%s during build\n", pub)
-}
-GOCODE
+    "$UTILITY_PATH" generate-keys "$KEYS_DIR"
 }
 
 # Create a signed license
 create_license() {
-    COMPANY_ID=""
-    LICENSE_KEY=""
-    MAX_NODES=0
-    VALIDITY_DAYS=365
-    PRIVATE_KEY_FILE=""
-    OUTPUT_FILE=""
+    ensure_utility
 
-    # Parse arguments
-    while [[ $# -gt 0 ]]; do
-        case $1 in
-            --company)
-                COMPANY_ID="$2"
-                shift 2
-                ;;
-            --nodes)
-                MAX_NODES="$2"
-                shift 2
-                ;;
-            --days)
-                VALIDITY_DAYS="$2"
-                shift 2
-                ;;
-            --private-key)
-                PRIVATE_KEY_FILE="$2"
-                shift 2
-                ;;
-            --output)
-                OUTPUT_FILE="$2"
-                shift 2
-                ;;
-            *)
-                echo -e "${RED}Unknown option: $1${NC}"
-                usage
-                exit 1
-                ;;
-        esac
-    done
-
-    # Validate inputs
-    if [ -z "$COMPANY_ID" ] || [ $MAX_NODES -eq 0 ] || [ -z "$PRIVATE_KEY_FILE" ] || [ -z "$OUTPUT_FILE" ]; then
-        echo -e "${RED}Error: Missing required options${NC}"
-        usage
-        exit 1
-    fi
-
-    if [ ! -f "$PRIVATE_KEY_FILE" ]; then
-        echo -e "${RED}Error: Private key file not found: $PRIVATE_KEY_FILE${NC}"
-        exit 1
-    fi
-
-    # Generate license key if not provided
-    LICENSE_KEY="LICENSE-$(date +%s)"
-
-    echo -e "${BLUE}Creating License...${NC}"
-    echo "  Company ID:   $COMPANY_ID"
-    echo "  License Key:  $LICENSE_KEY"
-    echo "  Max Nodes:    $MAX_NODES"
-    echo "  Valid Days:   $VALIDITY_DAYS"
-    echo "  Output:       $OUTPUT_FILE"
-
-    # Use Go to create and sign the license
-    go run - "$COMPANY_ID" "$LICENSE_KEY" "$MAX_NODES" "$VALIDITY_DAYS" "$PRIVATE_KEY_FILE" "$OUTPUT_FILE" << 'GOCODE'
-package main
-
-import (
-	"fmt"
-	"os"
-	"strconv"
-	"time"
-	"netsentinel/internal/license"
-)
-
-func main() {
-	company := os.Args[1]
-	licenseKey := os.Args[2]
-	maxNodes, _ := strconv.Atoi(os.Args[3])
-	days, _ := strconv.Atoi(os.Args[4])
-	privKeyFile := os.Args[5]
-	outputFile := os.Args[6]
-
-	// Read private key
-	privKeyBytes, err := os.ReadFile(privKeyFile)
-	if err != nil {
-		fmt.Fprintf(os.Stderr, "Failed to read private key: %v\n", err)
-		os.Exit(1)
-	}
-
-	// Create license
-	expiresAt := time.Now().AddDate(0, 0, days).Unix()
-	lic, err := license.CreateLicense(company, licenseKey, maxNodes, expiresAt, string(privKeyBytes))
-	if err != nil {
-		fmt.Fprintf(os.Stderr, "Failed to create license: %v\n", err)
-		os.Exit(1)
-	}
-
-	// Write license file
-	data, err := license.json.MarshalIndent(lic, "", "  ")
-	if err != nil {
-		fmt.Fprintf(os.Stderr, "Failed to marshal license: %v\n", err)
-		os.Exit(1)
-	}
-
-	if err := os.WriteFile(outputFile, data, 0644); err != nil {
-		fmt.Fprintf(os.Stderr, "Failed to write license: %v\n", err)
-		os.Exit(1)
-	}
-
-	fmt.Printf("License created: %s\n", outputFile)
-	license.DisplayLicense(lic)
-}
-GOCODE
+    # Pass all arguments to the utility
+    "$UTILITY_PATH" create-license "$@"
 }
 
 # Verify a license
 verify_license() {
-    LICENSE_FILE=""
+    ensure_utility
 
-    # Parse arguments
-    while [[ $# -gt 0 ]]; do
-        case $1 in
-            --license)
-                LICENSE_FILE="$2"
-                shift 2
-                ;;
-            --public-key)
-                PUBLIC_KEY_FILE="$2"
-                shift 2
-                ;;
-            *)
-                echo -e "${RED}Unknown option: $1${NC}"
-                usage
-                exit 1
-                ;;
-        esac
-    done
-
-    if [ -z "$LICENSE_FILE" ]; then
-        echo -e "${RED}Error: License file required (--license)${NC}"
-        usage
-        exit 1
-    fi
-
-    if [ ! -f "$LICENSE_FILE" ]; then
-        echo -e "${RED}Error: License file not found: $LICENSE_FILE${NC}"
-        exit 1
-    fi
-
-    echo -e "${BLUE}Verifying License...${NC}"
-    echo "  License File: $LICENSE_FILE"
-
-    # Use Go to verify the license
-    go run - "$LICENSE_FILE" "${PUBLIC_KEY_FILE:-}" << 'GOCODE'
-package main
-
-import (
-	"encoding/json"
-	"fmt"
-	"os"
-	"netsentinel/internal/license"
-)
-
-func main() {
-	licFile := os.Args[1]
-	pubKeyFile := os.Args[2]
-
-	// Set public key if provided
-	if pubKeyFile != "" {
-		pubKeyBytes, err := os.ReadFile(pubKeyFile)
-		if err == nil {
-			license.PublicKeyEd25519 = string(pubKeyBytes)
-		}
-	}
-
-	// Read and verify license
-	lic, err := license.VerifyLicense(licFile)
-	if err != nil {
-		fmt.Printf("Verification FAILED: %v\n", err)
-		os.Exit(1)
-	}
-
-	fmt.Printf("Verification PASSED\n\n")
-	license.DisplayLicense(lic)
+    # Pass all arguments to the utility
+    "$UTILITY_PATH" verify-license "$@"
 }
-GOCODE
+
+# Display keys
+display_keys() {
+    ensure_utility
+
+    "$UTILITY_PATH" display-keys
 }
 
 # Main
@@ -304,7 +115,7 @@ shift
 
 case "$COMMAND" in
     generate-keys)
-        generate_keys
+        generate_keys "$@"
         ;;
     create-license)
         create_license "$@"
@@ -313,12 +124,7 @@ case "$COMMAND" in
         verify_license "$@"
         ;;
     display-keys)
-        if [ -f "${PROJECT_ROOT}/keys/public.key" ]; then
-            echo "Public Key:"
-            cat "${PROJECT_ROOT}/keys/public.key"
-        else
-            echo -e "${RED}Keys not found. Run: $0 generate-keys${NC}"
-        fi
+        display_keys "$@"
         ;;
     -h|--help)
         usage

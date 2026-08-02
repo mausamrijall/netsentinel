@@ -16,7 +16,8 @@ BUILD_TIME=$(date -u '+%Y-%m-%d_%H:%M:%S')
 ED25519_PUBLIC_KEY="${ED25519_PUBLIC_KEY:-YOUR_ED25519_PUBLIC_KEY_BASE64}"
 
 # LDFLAGS for version and license key injection
-LDFLAGS="-X main.Version=${VERSION} -X main.BuildTime=${BUILD_TIME} -X internal/license.PublicKeyEd25519=${ED25519_PUBLIC_KEY} -s -w"
+# Note: Must use full package path for ldflags: netsentinel/internal/license.PublicKeyEd25519
+LDFLAGS="-X main.Version=${VERSION} -X main.BuildTime=${BUILD_TIME} -X netsentinel/internal/license.PublicKeyEd25519=${ED25519_PUBLIC_KEY} -s -w"
 
 # Color codes for output
 RED='\033[0;31m'

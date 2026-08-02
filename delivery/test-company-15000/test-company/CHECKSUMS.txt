@@ -1,0 +1,2 @@
+8fa136bd25b182f0093578294d982d3d6c5deb828acb4fb2e1c1c801d2b2aaf7  LICENSE.json
+cce907afc8ff3233e37465000c1c3270d86b9a3d15f12a61a75389cad85f4274  netsentinel-agent-linux-amd64
