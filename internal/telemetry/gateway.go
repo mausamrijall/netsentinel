@@ -4,8 +4,11 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"io"
 	"log"
 	"net/http"
+	"os"
+	"path/filepath"
 	"sync"
 	"time"
 
@@ -15,31 +18,32 @@ import (
 	"gorm.io/gorm"
 
 	"netsentinel/internal/db"
+	"netsentinel/internal/report"
 )
 
 // HTTPServer provides REST API and WebSocket endpoints
 type HTTPServer struct {
-	router    *chi.Mux
-	repo      *db.Repository
-	authMgr   *AuthManager
-	addr      string
+	router      *chi.Mux
+	repo        *db.Repository
+	authMgr     *AuthManager
+	addr        string
 	broadcaster *AlertBroadcaster
-	mu        sync.RWMutex
+	mu          sync.RWMutex
 }
 
 // AlertBroadcaster manages real-time WebSocket connections
 type AlertBroadcaster struct {
-	clients   map[*alertClient]bool
-	broadcast chan interface{}
-	register  chan *alertClient
+	clients    map[*alertClient]bool
+	broadcast  chan interface{}
+	register   chan *alertClient
 	unregister chan *alertClient
-	mu        sync.RWMutex
+	mu         sync.RWMutex
 }
 
 type alertClient struct {
-	conn   *websocket.Conn
-	send   chan interface{}
-	done   chan struct{}
+	conn *websocket.Conn
+	send chan interface{}
+	done chan struct{}
 }
 
 // Response envelopes
@@ -66,17 +70,17 @@ type HostInfo struct {
 }
 
 type AnomalyResponse struct {
-	ID             uint      `json:"id"`
-	Type           string    `json:"type"`
-	Severity       string    `json:"severity"`
-	Confidence     float64   `json:"confidence"`
-	Port           int       `json:"port"`
-	ProcessName    string    `json:"process_name"`
-	ProcessUser    string    `json:"process_user"`
-	HostID         string    `json:"host_id"`
-	FirstSeen      time.Time `json:"first_seen"`
-	OccurrenceCount int      `json:"occurrence_count"`
-	Resolved       bool      `json:"resolved"`
+	ID              uint      `json:"id"`
+	Type            string    `json:"type"`
+	Severity        string    `json:"severity"`
+	Confidence      float64   `json:"confidence"`
+	Port            int       `json:"port"`
+	ProcessName     string    `json:"process_name"`
+	ProcessUser     string    `json:"process_user"`
+	HostID          string    `json:"host_id"`
+	FirstSeen       time.Time `json:"first_seen"`
+	OccurrenceCount int       `json:"occurrence_count"`
+	Resolved        bool      `json:"resolved"`
 }
 
 // NewHTTPServer creates a new REST API server
@@ -121,6 +125,13 @@ func (hs *HTTPServer) setupRoutes() {
 		// Allowlist endpoints
 		r.Get("/allowlist", hs.handleGetAllowlist)
 		r.Post("/allowlist", hs.handleAddAllowlist)
+
+		// Report and export endpoints (CRITICAL FIX: Bug 1.2 - missing endpoints)
+		r.Post("/reports/generate", hs.handleGenerateReport)
+		r.Get("/reports/{report_id}", hs.handleGetReport)
+		r.Post("/exports/json", hs.handleExportJSON)
+		r.Post("/exports/csv", hs.handleExportCSV)
+		r.Get("/exports/{id}/download", hs.handleDownloadExport)
 	})
 
 	// WebSocket for real-time alerts
@@ -304,17 +315,17 @@ func (hs *HTTPServer) handleGetAnomalies(w http.ResponseWriter, r *http.Request)
 	responses := make([]AnomalyResponse, 0, len(anomalies))
 	for _, a := range anomalies {
 		responses = append(responses, AnomalyResponse{
-			ID:             a.ID,
-			Type:           a.AnomalyType,
-			Severity:       a.Severity,
-			Confidence:     a.Confidence,
-			Port:           a.Port,
-			ProcessName:    a.ProcessName,
-			ProcessUser:    a.ProcessUser,
-			HostID:         a.HostID,
-			FirstSeen:      a.FirstSeen,
+			ID:              a.ID,
+			Type:            a.AnomalyType,
+			Severity:        a.Severity,
+			Confidence:      a.Confidence,
+			Port:            a.Port,
+			ProcessName:     a.ProcessName,
+			ProcessUser:     a.ProcessUser,
+			HostID:          a.HostID,
+			FirstSeen:       a.FirstSeen,
 			OccurrenceCount: a.OccurrenceCount,
-			Resolved:       a.Resolved,
+			Resolved:        a.Resolved,
 		})
 	}
 
@@ -335,17 +346,17 @@ func (hs *HTTPServer) handleGetAnomaly(w http.ResponseWriter, r *http.Request) {
 	}
 
 	response := AnomalyResponse{
-		ID:             anomaly.ID,
-		Type:           anomaly.AnomalyType,
-		Severity:       anomaly.Severity,
-		Confidence:     anomaly.Confidence,
-		Port:           anomaly.Port,
-		ProcessName:    anomaly.ProcessName,
-		ProcessUser:    anomaly.ProcessUser,
-		HostID:         anomaly.HostID,
-		FirstSeen:      anomaly.FirstSeen,
+		ID:              anomaly.ID,
+		Type:            anomaly.AnomalyType,
+		Severity:        anomaly.Severity,
+		Confidence:      anomaly.Confidence,
+		Port:            anomaly.Port,
+		ProcessName:     anomaly.ProcessName,
+		ProcessUser:     anomaly.ProcessUser,
+		HostID:          anomaly.HostID,
+		FirstSeen:       anomaly.FirstSeen,
 		OccurrenceCount: anomaly.OccurrenceCount,
-		Resolved:       anomaly.Resolved,
+		Resolved:        anomaly.Resolved,
 	}
 
 	hs.writeSuccess(w, response)
@@ -385,6 +396,144 @@ func (hs *HTTPServer) handleAddAllowlist(w http.ResponseWriter, r *http.Request)
 	}
 
 	hs.writeSuccess(w, rule)
+}
+
+// Report and Export Handlers (CRITICAL FIX: Bug 1.2 - implement missing endpoints)
+
+func (hs *HTTPServer) handleGenerateReport(w http.ResponseWriter, r *http.Request) {
+	hostID := r.URL.Query().Get("host_id")
+	if hostID == "" {
+		hs.writeError(w, http.StatusBadRequest, "missing host_id parameter", 400)
+		return
+	}
+
+	auditReport, err := report.NewAuditReport(hs.repo.db, hostID)
+	if err != nil {
+		hs.writeError(w, http.StatusInternalServerError, fmt.Sprintf("failed to generate report: %v", err), 500)
+		return
+	}
+
+	reportID := fmt.Sprintf("report-%s-%d", hostID, time.Now().Unix())
+	outputDir := "/tmp/netsentinel-reports"
+	os.MkdirAll(outputDir, 0755)
+
+	pdfPath := filepath.Join(outputDir, reportID+".pdf")
+	if err := auditReport.GeneratePDF(pdfPath); err != nil {
+		hs.writeError(w, http.StatusInternalServerError, fmt.Sprintf("failed to generate PDF: %v", err), 500)
+		return
+	}
+
+	hs.writeSuccess(w, map[string]string{
+		"report_id": reportID,
+		"status":    "generated",
+		"path":      pdfPath,
+		"format":    "pdf",
+	})
+}
+
+func (hs *HTTPServer) handleGetReport(w http.ResponseWriter, r *http.Request) {
+	reportID := chi.URLParam(r, "report_id")
+
+	outputDir := "/tmp/netsentinel-reports"
+	pdfPath := filepath.Join(outputDir, reportID+".pdf")
+
+	if _, err := os.Stat(pdfPath); err != nil {
+		hs.writeError(w, http.StatusNotFound, "report not found", 404)
+		return
+	}
+
+	hs.writeSuccess(w, map[string]string{
+		"report_id": reportID,
+		"status":    "ready",
+		"path":      pdfPath,
+	})
+}
+
+func (hs *HTTPServer) handleExportJSON(w http.ResponseWriter, r *http.Request) {
+	hostID := r.URL.Query().Get("host_id")
+	if hostID == "" {
+		hs.writeError(w, http.StatusBadRequest, "missing host_id parameter", 400)
+		return
+	}
+
+	auditReport, err := report.NewAuditReport(hs.repo.db, hostID)
+	if err != nil {
+		hs.writeError(w, http.StatusInternalServerError, fmt.Sprintf("failed to generate report: %v", err), 500)
+		return
+	}
+
+	jsonData, err := auditReport.GenerateJSON()
+	if err != nil {
+		hs.writeError(w, http.StatusInternalServerError, fmt.Sprintf("failed to marshal JSON: %v", err), 500)
+		return
+	}
+
+	w.Header().Set("Content-Type", "application/json")
+	w.Header().Set("Content-Disposition", fmt.Sprintf("attachment; filename=report-%s.json", hostID))
+	w.WriteHeader(http.StatusOK)
+	w.Write(jsonData)
+}
+
+func (hs *HTTPServer) handleExportCSV(w http.ResponseWriter, r *http.Request) {
+	hostID := r.URL.Query().Get("host_id")
+	if hostID == "" {
+		hs.writeError(w, http.StatusBadRequest, "missing host_id parameter", 400)
+		return
+	}
+
+	var snapshot db.SnapshotRecord
+	if err := hs.repo.db.Where("host_id = ?", hostID).
+		Order("created_at DESC").
+		First(&snapshot).Error; err != nil {
+		if err == gorm.ErrRecordNotFound {
+			hs.writeError(w, http.StatusNotFound, "no snapshots found for host", 404)
+			return
+		}
+		hs.writeError(w, http.StatusInternalServerError, fmt.Sprintf("database error: %v", err), 500)
+		return
+	}
+
+	csv := snapshot.ExportAsCSV()
+
+	w.Header().Set("Content-Type", "text/csv")
+	w.Header().Set("Content-Disposition", fmt.Sprintf("attachment; filename=snapshot-%s.csv", hostID))
+	w.WriteHeader(http.StatusOK)
+	w.Write([]byte(csv))
+}
+
+func (hs *HTTPServer) handleDownloadExport(w http.ResponseWriter, r *http.Request) {
+	exportID := chi.URLParam(r, "id")
+	format := r.URL.Query().Get("format")
+	if format == "" {
+		format = "pdf"
+	}
+
+	outputDir := "/tmp/netsentinel-reports"
+	filePath := filepath.Join(outputDir, exportID+"."+format)
+
+	if _, err := os.Stat(filePath); err != nil {
+		hs.writeError(w, http.StatusNotFound, "export file not found", 404)
+		return
+	}
+
+	file, err := os.Open(filePath)
+	if err != nil {
+		hs.writeError(w, http.StatusInternalServerError, fmt.Sprintf("failed to open file: %v", err), 500)
+		return
+	}
+	defer file.Close()
+
+	mimeType := "application/pdf"
+	if format == "csv" {
+		mimeType = "text/csv"
+	} else if format == "json" {
+		mimeType = "application/json"
+	}
+
+	w.Header().Set("Content-Type", mimeType)
+	w.Header().Set("Content-Disposition", fmt.Sprintf("attachment; filename=%s.%s", exportID, format))
+	w.WriteHeader(http.StatusOK)
+	io.Copy(w, file)
 }
 
 func (hs *HTTPServer) handleWebSocket(w http.ResponseWriter, r *http.Request) {
@@ -463,17 +612,17 @@ func (hs *HTTPServer) handleWebSocket(w http.ResponseWriter, r *http.Request) {
 // BroadcastAnomaly sends an anomaly to all connected WebSocket clients
 func (hs *HTTPServer) BroadcastAnomaly(anomaly *db.AnomalyRecord) {
 	response := AnomalyResponse{
-		ID:             anomaly.ID,
-		Type:           anomaly.AnomalyType,
-		Severity:       anomaly.Severity,
-		Confidence:     anomaly.Confidence,
-		Port:           anomaly.Port,
-		ProcessName:    anomaly.ProcessName,
-		ProcessUser:    anomaly.ProcessUser,
-		HostID:         anomaly.HostID,
-		FirstSeen:      anomaly.FirstSeen,
+		ID:              anomaly.ID,
+		Type:            anomaly.AnomalyType,
+		Severity:        anomaly.Severity,
+		Confidence:      anomaly.Confidence,
+		Port:            anomaly.Port,
+		ProcessName:     anomaly.ProcessName,
+		ProcessUser:     anomaly.ProcessUser,
+		HostID:          anomaly.HostID,
+		FirstSeen:       anomaly.FirstSeen,
 		OccurrenceCount: anomaly.OccurrenceCount,
-		Resolved:       anomaly.Resolved,
+		Resolved:        anomaly.Resolved,
 	}
 	hs.broadcaster.broadcast <- response
 }
@@ -504,8 +653,8 @@ func (hs *HTTPServer) writeError(w http.ResponseWriter, status int, message stri
 func NewAlertBroadcaster() *AlertBroadcaster {
 	return &AlertBroadcaster{
 		clients:    make(map[*alertClient]bool),
-		broadcast: make(chan interface{}, 100),
-		register:  make(chan *alertClient),
+		broadcast:  make(chan interface{}, 100),
+		register:   make(chan *alertClient),
 		unregister: make(chan *alertClient),
 	}
 }

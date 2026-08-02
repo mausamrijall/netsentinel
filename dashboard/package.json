@@ -20,7 +20,9 @@
     "cytoscape-cose-bilkent": "^4.1.0",
     "lucide-react": "^0.263.0",
     "clsx": "^2.0.0",
-    "date-fns": "^2.30.0"
+    "date-fns": "^2.30.0",
+    "jspdf": "^2.5.1",
+    "html2canvas": "^1.4.1"
   },
   "devDependencies": {
     "typescript": "^5.0.0",

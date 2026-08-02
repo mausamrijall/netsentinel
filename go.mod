@@ -7,6 +7,7 @@ require (
 	github.com/gorilla/websocket v1.5.0
 	github.com/mgo-framework/mgo/contracts v0.0.0
 	github.com/mgo-framework/mgo/framework v0.0.0
+	github.com/phpdave11/gofpdf v1.4.2
 	gorm.io/datatypes v1.2.0
 	gorm.io/driver/postgres v1.5.9
 	gorm.io/gorm v1.25.10

@@ -2,7 +2,10 @@ package db
 
 import (
 	"database/sql/driver"
+	"encoding/csv"
 	"encoding/json"
+	"fmt"
+	"strings"
 	"time"
 
 	"gorm.io/datatypes"
@@ -120,6 +123,43 @@ func (PolicyVersion) TableName() string {
 
 func (AlertLog) TableName() string {
 	return "alert_logs"
+}
+
+// ExportAsCSV converts snapshot to CSV format (fixes Bug 1.2: CSV export)
+func (sr *SnapshotRecord) ExportAsCSV() string {
+	var buf strings.Builder
+	w := csv.NewWriter(&buf)
+
+	w.Write([]string{"Snapshot Export"})
+	w.Write([]string{"Host ID", sr.HostID})
+	w.Write([]string{"Timestamp", sr.Timestamp.Format("2006-01-02 15:04:05")})
+	w.Write([]string{"Sequence No", fmt.Sprintf("%d", sr.SequenceNo)})
+	w.Write([]string{"Sockets Count", fmt.Sprintf("%d", sr.SocketsCount)})
+	w.Write([]string{"Processes Count", fmt.Sprintf("%d", sr.ProcessesCount)})
+	w.Write([]string{})
+
+	var snapData map[string]interface{}
+	if err := json.Unmarshal(sr.Data, &snapData); err == nil {
+		if sockets, ok := snapData["sockets"].([]interface{}); ok {
+			w.Write([]string{"Protocol", "Local Address", "Local Port", "Remote Address", "Remote Port", "State", "Process"})
+			for _, s := range sockets {
+				if socket, ok := s.(map[string]interface{}); ok {
+					w.Write([]string{
+						fmt.Sprintf("%v", socket["protocol"]),
+						fmt.Sprintf("%v", socket["local_address"]),
+						fmt.Sprintf("%v", socket["local_port"]),
+						fmt.Sprintf("%v", socket["remote_address"]),
+						fmt.Sprintf("%v", socket["remote_port"]),
+						fmt.Sprintf("%v", socket["state"]),
+						fmt.Sprintf("%v", socket["process_name"]),
+					})
+				}
+			}
+		}
+	}
+
+	w.Flush()
+	return buf.String()
 }
 
 // Scan implements sql.Scanner interface for JSONB

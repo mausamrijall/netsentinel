@@ -5,7 +5,7 @@ import (
 	"fmt"
 	"time"
 
-	"github.com/go-pdf/fpdf"
+	"github.com/phpdave11/gofpdf"
 	"gorm.io/gorm"
 
 	"netsentinel/internal/db"
@@ -157,7 +157,7 @@ func NewAuditReport(dbConn *gorm.DB, hostID string) (*AuditReport, error) {
 
 // GeneratePDF creates a formatted PDF audit report
 func (r *AuditReport) GeneratePDF(filename string) error {
-	pdf := fpdf.New("P", "mm", "A4", "")
+	pdf := gofpdf.New("P", "mm", "A4", "")
 	pdf.AddPage()
 	pdf.SetFont("Arial", "B", 20)
 	pdf.Cell(0, 15, "NetSentinel Security Audit Report", 0, 1, "C")
