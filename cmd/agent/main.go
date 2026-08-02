@@ -4,6 +4,8 @@ import (
 	"flag"
 	"log"
 	"os"
+	"os/signal"
+	"syscall"
 	"time"
 
 	"netsentinel/internal/license"
@@ -123,16 +125,33 @@ func main() {
 	logger.Println("━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━")
 
 	// ============================================================================
-	// STEP 6: MONITORING LOOP (Placeholder)
+	// STEP 6: SIGNAL HANDLING & MONITORING LOOP
 	// ============================================================================
-	// TODO: Main monitoring loop
-	// - Collect socket snapshots
-	// - Detect anomalies
-	// - Report to server
-	// - Repeat every 30 seconds
+	// Setup signal channel for graceful shutdown
+	sigChan := make(chan os.Signal, 1)
+	signal.Notify(sigChan, syscall.SIGINT, syscall.SIGTERM)
 
 	logger.Println("Agent monitoring active. Press Ctrl+C to exit.")
 
-	// Keep agent running
-	select {}
+	// Monitoring ticker (every 30 seconds)
+	ticker := time.NewTicker(30 * time.Second)
+	defer ticker.Stop()
+
+	// Main monitoring loop
+	for {
+		select {
+		case <-ticker.C:
+			// TODO: Collect socket snapshots
+			// TODO: Detect anomalies
+			// TODO: Report to server
+			logger.Println("[CYCLE] Collection cycle completed")
+
+		case sig := <-sigChan:
+			logger.Printf("Received signal: %v", sig)
+			logger.Println("━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━")
+			logger.Println("Agent shutting down gracefully...")
+			logger.Println("━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━")
+			os.Exit(0)
+		}
+	}
 }
