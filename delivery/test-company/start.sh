@@ -133,9 +133,11 @@ show_main_menu() {
     echo -e "${GREEN}10.${NC} ⚙️  Configuration"
     echo -e "${GREEN}11.${NC} 📋 Logs & Debugging"
     echo -e "${GREEN}12.${NC} ℹ️  Help & Info"
+    echo -e "${GREEN}13.${NC} 🔄 Reinstall"
+    echo -e "${GREEN}14.${NC} ⬆️  Update Version"
     echo -e "${RED}0.${NC}  Exit"
     echo ""
-    read -p "Enter choice [0-12]: " choice
+    read -p "Enter choice [0-14]: " choice
 }
 
 ###############################################################################
@@ -1105,6 +1107,143 @@ error_report() {
 }
 
 ###############################################################################
+# Reinstall & Update
+###############################################################################
+
+reinstall_netsentinel() {
+    log_header "Reinstall NetSentinel"
+
+    check_root || return 1
+    check_systemd || return 1
+
+    read -p "This will reinstall NetSentinel. Continue? (y/N): " -n 1 -r
+    echo
+    [[ ! $REPLY =~ ^[Yy]$ ]] && return 0
+
+    # Step 1: Backup current installation
+    log_section "Step 1: Backup Current Installation"
+    local backup_dir="/tmp/netsentinel-backup-$(date +%Y%m%d-%H%M%S)"
+    mkdir -p "$backup_dir"
+
+    log_info "Backing up current installation..."
+    [[ -f "$BINARY" ]] && cp "$BINARY" "$backup_dir/agent-backup"
+    [[ -f "$LICENSE_FILE" ]] && cp "$LICENSE_FILE" "$backup_dir/license-backup.json"
+    [[ -f "$CONFIG_FILE" ]] && cp "$CONFIG_FILE" "$backup_dir/config-backup.yaml"
+
+    log_success "Backup created at: $backup_dir"
+
+    # Step 2: Stop service
+    log_section "Step 2: Stopping Service"
+    log_info "Stopping NetSentinel service..."
+    systemctl stop "$SERVICE_NAME" 2>/dev/null || true
+    sleep 1
+    log_success "Service stopped"
+
+    # Step 3: Remove old installation
+    log_section "Step 3: Removing Old Installation"
+    log_info "Removing old binary..."
+    rm -f "$BINARY"
+    log_success "Old installation removed"
+
+    # Step 4: Reinstall
+    log_section "Step 4: Fresh Installation"
+    install_netsentinel
+
+    log_section "Reinstallation Complete!"
+    log_success "NetSentinel has been reinstalled"
+    log_info "Backup available at: $backup_dir"
+    echo ""
+
+    pause_menu
+}
+
+update_version() {
+    log_header "Update NetSentinel Version"
+
+    check_root || return 1
+    check_systemd || return 1
+
+    echo -e "${WHITE}Current Version:${NC}"
+    "$BINARY" -version 2>/dev/null || echo "Unable to determine version"
+
+    echo ""
+    log_info "To update NetSentinel:"
+    echo ""
+    echo "1. Download new deployment package from:"
+    echo "   https://netsentinel.io/downloads"
+    echo ""
+    echo "2. Extract new package:"
+    echo "   tar -xzf netsentinel-deployment-new.tar.gz"
+    echo ""
+    echo "3. Stop current service:"
+    echo "   sudo systemctl stop netsentinel"
+    echo ""
+    echo "4. Backup current binary:"
+    echo "   sudo cp /opt/netsentinel/agent /opt/netsentinel/agent.backup"
+    echo ""
+    echo "5. Install new binary:"
+    echo "   sudo cp netsentinel-deployment/netsentinel-agent-linux-amd64 /opt/netsentinel/agent"
+    echo "   sudo chmod +x /opt/netsentinel/agent"
+    echo ""
+    echo "6. Start service:"
+    echo "   sudo systemctl start netsentinel"
+    echo ""
+    echo "7. Verify update:"
+    echo "   sudo ./start.sh --status"
+    echo ""
+
+    read -p "Do you have a new binary ready to install? (y/N): " -n 1 -r
+    echo
+    if [[ ! $REPLY =~ ^[Yy]$ ]]; then
+        pause_menu
+        return 0
+    fi
+
+    log_section "Installing New Version"
+
+    read -p "Path to new netsentinel-agent binary: " binary_path
+
+    if [[ ! -f "$binary_path" ]]; then
+        log_error "File not found: $binary_path"
+        pause_menu
+        return 1
+    fi
+
+    # Backup current
+    log_info "Backing up current binary..."
+    cp "$BINARY" "${BINARY}.backup-$(date +%Y%m%d-%H%M%S)"
+
+    # Stop service
+    log_info "Stopping service..."
+    systemctl stop "$SERVICE_NAME"
+    sleep 1
+
+    # Install new
+    log_info "Installing new version..."
+    cp "$binary_path" "$BINARY"
+    chmod +x "$BINARY"
+
+    # Start service
+    log_info "Starting service..."
+    systemctl start "$SERVICE_NAME"
+    sleep 2
+
+    # Verify
+    if systemctl is-active --quiet "$SERVICE_NAME"; then
+        log_success "Update completed successfully!"
+        log_info "New version:"
+        "$BINARY" -version 2>/dev/null || echo "Unknown"
+    else
+        log_error "Service failed to start after update"
+        log_warning "Rolling back to previous version..."
+        cp "${BINARY}.backup"* "$BINARY"
+        systemctl start "$SERVICE_NAME"
+    fi
+
+    pause_menu
+}
+
+###############################################################################
 # Help & Information
 ###############################################################################
 
@@ -1208,6 +1347,8 @@ main() {
             10) config_menu ;;
             11) logs_menu ;;
             12) show_help ;;
+            13) reinstall_netsentinel ;;
+            14) update_version ;;
             0)
                 echo ""
                 log_info "Goodbye!"
