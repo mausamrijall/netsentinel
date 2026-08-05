@@ -139,7 +139,7 @@ func TestHeartbeatMetrics(t *testing.T) {
 		t.Errorf("expected 2 active agents, got %v", metrics["active_agents"])
 	}
 
-	if metrics["total_heartbeats"] != 3 {
+	if metrics["total_heartbeats"] != uint64(3) {
 		t.Errorf("expected 3 total heartbeats, got %v", metrics["total_heartbeats"])
 	}
 }

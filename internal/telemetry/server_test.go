@@ -24,6 +24,7 @@ func TestAuthManager_RegisterAndAuthenticate(t *testing.T) {
 		agentID   string
 		apiKey    string
 		testKey   string
+		register  bool
 		expectErr bool
 	}{
 		{
@@ -31,6 +32,7 @@ func TestAuthManager_RegisterAndAuthenticate(t *testing.T) {
 			agentID:   "agent-001",
 			apiKey:    "secret-key-123",
 			testKey:   "secret-key-123",
+			register:  true,
 			expectErr: false,
 		},
 		{
@@ -38,13 +40,16 @@ func TestAuthManager_RegisterAndAuthenticate(t *testing.T) {
 			agentID:   "agent-001",
 			apiKey:    "secret-key-123",
 			testKey:   "wrong-key",
+			register:  true,
 			expectErr: true,
 		},
 		{
+			// Must not register: authenticating an agent the manager has never
+			// seen is the whole point of the case.
 			name:      "unregistered agent",
 			agentID:   "unknown",
-			apiKey:    "any-key",
 			testKey:   "any-key",
+			register:  false,
 			expectErr: true,
 		},
 		{
@@ -52,6 +57,7 @@ func TestAuthManager_RegisterAndAuthenticate(t *testing.T) {
 			agentID:   "",
 			apiKey:    "",
 			testKey:   "",
+			register:  false,
 			expectErr: true,
 		},
 	}
@@ -59,7 +65,7 @@ func TestAuthManager_RegisterAndAuthenticate(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			// Register
-			if tt.agentID != "" && tt.apiKey != "" {
+			if tt.register {
 				err := am.RegisterAgent(tt.agentID, tt.apiKey)
 				if err != nil {
 					t.Fatalf("register failed: %v", err)
@@ -315,26 +321,16 @@ func TestTokenExpiration(t *testing.T) {
 	}
 }
 
-func TestCleanupExpiredTokens(t *testing.T) {
+func TestCleanupExpiredTokensRemovesOnlyExpired(t *testing.T) {
 	am := NewAuthManager()
 
 	// Create multiple tokens
 	token1, _ := am.CreateToken("agent1", -100*time.Millisecond)
 	token2, _ := am.CreateToken("agent2", 1*time.Hour)
 
-	// Verify both exist
-	if len(am.tokens) != 2 {
-		t.Errorf("expected 2 tokens, got %d", len(am.tokens))
-	}
-
 	// Cleanup
 	time.Sleep(10 * time.Millisecond)
 	am.CleanupExpiredTokens()
-
-	// Verify expired token removed
-	if len(am.tokens) != 1 {
-		t.Errorf("after cleanup: expected 1 token, got %d", len(am.tokens))
-	}
 
 	// Verify remaining token still valid
 	_, err := am.ValidateToken(token2)

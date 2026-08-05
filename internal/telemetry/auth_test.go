@@ -1,6 +1,9 @@
 package telemetry
 
 import (
+	"fmt"
+	"strings"
+	"sync"
 	"testing"
 	"time"
 )
@@ -323,4 +326,79 @@ func BenchmarkRefreshToken(b *testing.B) {
 		token, _ := am.CreateToken("agent-1", 1*time.Hour)
 		am.RefreshToken("agent-1", token)
 	}
+}
+
+// TestTokensAreUnpredictable pins the credential format. Tokens were previously
+// "token_<unix-seconds>_<agentID>", so anyone who knew an agent ID could forge
+// one by guessing a timestamp, and two calls in the same second collided.
+func TestTokensAreUnpredictable(t *testing.T) {
+	am := NewAuthManager()
+
+	seen := make(map[string]bool)
+	for i := 0; i < 100; i++ {
+		token, err := am.CreateToken("agent-1", time.Hour)
+		if err != nil {
+			t.Fatalf("CreateToken: %v", err)
+		}
+		if seen[token] {
+			t.Fatalf("duplicate token issued: %q", token)
+		}
+		seen[token] = true
+
+		if strings.Contains(token, "agent-1") {
+			t.Fatalf("token embeds the agent ID: %q", token)
+		}
+		if strings.Contains(token, fmt.Sprint(time.Now().Unix())) {
+			t.Fatalf("token embeds the current timestamp: %q", token)
+		}
+	}
+}
+
+// TestRefreshTokenRotatesWithinSameSecond covers the collision directly: the old
+// timestamp-based scheme returned an identical string on a fast refresh, so the
+// "new" token silently overwrote the old entry instead of rotating it.
+func TestRefreshTokenRotatesWithinSameSecond(t *testing.T) {
+	am := NewAuthManager()
+
+	old, err := am.CreateToken("agent-1", time.Hour)
+	if err != nil {
+		t.Fatalf("CreateToken: %v", err)
+	}
+
+	fresh, _, err := am.RefreshToken("agent-1", old)
+	if err != nil {
+		t.Fatalf("RefreshToken: %v", err)
+	}
+	if fresh == old {
+		t.Fatal("refresh returned the same token string")
+	}
+
+	if _, err := am.ValidateToken(fresh); err != nil {
+		t.Errorf("refreshed token should validate: %v", err)
+	}
+}
+
+// TestValidateTokenIsRaceFree exercises the LastUsed write that previously
+// happened under a read lock. Meaningful only under -race.
+func TestValidateTokenIsRaceFree(t *testing.T) {
+	am := NewAuthManager()
+	token, err := am.CreateToken("agent-1", time.Hour)
+	if err != nil {
+		t.Fatalf("CreateToken: %v", err)
+	}
+
+	var wg sync.WaitGroup
+	for i := 0; i < 8; i++ {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			for j := 0; j < 200; j++ {
+				if _, err := am.ValidateToken(token); err != nil {
+					t.Errorf("ValidateToken: %v", err)
+					return
+				}
+			}
+		}()
+	}
+	wg.Wait()
 }

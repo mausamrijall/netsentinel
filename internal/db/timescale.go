@@ -128,6 +128,12 @@ func NewRepository(db *gorm.DB) *Repository {
 	return &Repository{db: db}
 }
 
+// DB exposes the underlying handle for callers that need to build queries the
+// repository does not wrap, such as the reporting and gateway layers.
+func (r *Repository) DB() *gorm.DB {
+	return r.db
+}
+
 // CreateOrUpdateAgent creates or updates an agent node
 func (r *Repository) CreateOrUpdateAgent(agent *AgentNode) error {
 	return r.db.Clauses(clause.OnConflict{

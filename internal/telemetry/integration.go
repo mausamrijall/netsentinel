@@ -2,6 +2,7 @@ package telemetry
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"log"
 	"os"
@@ -9,6 +10,7 @@ import (
 	"time"
 
 	"gorm.io/gorm"
+	"netsentinel/internal/collector"
 	"netsentinel/internal/db"
 	"netsentinel/internal/inspector"
 )
@@ -18,6 +20,7 @@ type ServerWithEnterpriseFeatures struct {
 	*Server
 	remediation *inspector.RemediationEngine
 	exporter    *StandardExporter
+	gateway     *HTTPServer
 	logger      *log.Logger
 	mu          sync.RWMutex
 }
@@ -30,6 +33,14 @@ func EnhanceServer(server *Server, remediation *inspector.RemediationEngine, exp
 		exporter:    exporter,
 		logger:      log.New(os.Stderr, "[server-enterprise] ", log.LstdFlags),
 	}
+}
+
+// AttachGateway registers an HTTP server so processed anomalies are pushed to
+// connected WebSocket clients.
+func (s *ServerWithEnterpriseFeatures) AttachGateway(gateway *HTTPServer) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.gateway = gateway
 }
 
 // ProcessJobWithEnterpriseFeatures extends job processing to include remediation and export
@@ -66,7 +77,7 @@ func (s *ServerWithEnterpriseFeatures) ProcessJobWithEnterpriseFeatures(ctx cont
 				alertLog.LastError = result.Message
 			}
 
-			s.repo.db.Create(alertLog)
+			s.repo.DB().Create(alertLog)
 
 			// Keep reference updated
 			job.anomalies[i] = anomalyRecord
@@ -87,11 +98,13 @@ func (s *ServerWithEnterpriseFeatures) ProcessJobWithEnterpriseFeatures(ctx cont
 		}
 	}
 
-	// Broadcast to WebSocket if handler present
-	if handler, ok := s.Server.(*ServerWithGateway); ok {
-		for _, anomalyRecord := range job.anomalies {
-			anomaly := anomalyRecordToAnomaly(&anomalyRecord, job.agent)
-			handler.BroadcastAnomaly(anomaly)
+	// Broadcast to WebSocket clients if a gateway is attached.
+	s.mu.RLock()
+	gateway := s.gateway
+	s.mu.RUnlock()
+	if gateway != nil {
+		for i := range job.anomalies {
+			gateway.BroadcastAnomaly(&job.anomalies[i])
 		}
 	}
 
@@ -100,13 +113,20 @@ func (s *ServerWithEnterpriseFeatures) ProcessJobWithEnterpriseFeatures(ctx cont
 
 // anomalyRecordToAnomaly converts a DB record back to an inspector.Anomaly for processing
 func anomalyRecordToAnomaly(record *db.AnomalyRecord, agent *db.AgentNode) *inspector.Anomaly {
+	// Details is stored as jsonb. A malformed or empty column must not stop
+	// remediation, so decode failures yield an empty map rather than an error.
+	details := map[string]interface{}{}
+	if len(record.Details) > 0 {
+		_ = json.Unmarshal(record.Details, &details)
+	}
+
 	return &inspector.Anomaly{
 		ID:         fmt.Sprintf("%d", record.ID),
 		Type:       inspector.AnomalyType(record.AnomalyType),
 		Severity:   record.Severity,
 		Confidence: record.Confidence,
 		Port:       uint16(record.Port),
-		Process: inspector.ProcessInfo{
+		Process: collector.ProcessInfo{
 			PID:  uint32(record.ProcessPID),
 			Comm: record.ProcessName,
 			User: record.ProcessUser,
@@ -115,24 +135,7 @@ func anomalyRecordToAnomaly(record *db.AnomalyRecord, agent *db.AgentNode) *insp
 		LastSeen:  record.LastSeen,
 		Count:     record.OccurrenceCount,
 		Resolved:  record.Resolved,
-		Details:   record.Details,
-	}
-}
-
-// ServerWithGateway represents a server with HTTP gateway capabilities
-type ServerWithGateway struct {
-	*Server
-	httpServer *HTTPServer
-	mu         sync.RWMutex
-}
-
-// BroadcastAnomaly sends an anomaly to all connected WebSocket clients
-func (s *ServerWithGateway) BroadcastAnomaly(anomaly *inspector.Anomaly) {
-	s.mu.RLock()
-	defer s.mu.RUnlock()
-
-	if s.httpServer != nil && s.httpServer.broadcaster != nil {
-		s.httpServer.broadcaster.Broadcast(anomaly)
+		Details:   details,
 	}
 }
 

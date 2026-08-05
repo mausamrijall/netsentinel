@@ -4,7 +4,6 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
-	"net"
 	"sync"
 	"time"
 
@@ -194,7 +193,7 @@ func (wp *WorkerPool) workerLoop(repo *db.Repository) {
 // processJob writes snapshot and anomalies to database
 func (wp *WorkerPool) processJob(repo *db.Repository, job *WorkerJob) error {
 	// Write snapshot
-	if err := repo.db.Create(job.snapshot).Error; err != nil {
+	if err := repo.DB().Create(job.snapshot).Error; err != nil {
 		return fmt.Errorf("insert snapshot: %w", err)
 	}
 

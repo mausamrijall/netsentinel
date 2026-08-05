@@ -1,7 +1,9 @@
 package telemetry
 
 import (
+	"crypto/rand"
 	"crypto/sha256"
+	"encoding/hex"
 	"fmt"
 	"sync"
 	"time"
@@ -71,6 +73,19 @@ func (am *AuthManager) AuthenticateAgent(agentID, providedKey string) error {
 	return nil
 }
 
+// newSecret returns a cryptographically random, hex-encoded credential.
+//
+// Tokens were previously derived from time.Now().Unix() and the agent ID, which
+// made them forgeable by anyone who knew an agent ID, and made two refreshes
+// within the same second collide on an identical string.
+func newSecret(prefix string) (string, error) {
+	buf := make([]byte, 32)
+	if _, err := rand.Read(buf); err != nil {
+		return "", fmt.Errorf("generate %s: %w", prefix, err)
+	}
+	return prefix + "_" + hex.EncodeToString(buf), nil
+}
+
 // CreateToken creates a new JWT token for an agent (1-hour expiration for ephemeral tokens)
 func (am *AuthManager) CreateToken(agentID string, duration time.Duration) (string, error) {
 	if agentID == "" {
@@ -82,9 +97,14 @@ func (am *AuthManager) CreateToken(agentID string, duration time.Duration) (stri
 		duration = 1 * time.Hour
 	}
 
-	// Generate token (simplified - in production use actual JWT library)
-	token := fmt.Sprintf("token_%d_%s", time.Now().Unix(), agentID)
-	refreshToken := fmt.Sprintf("refresh_%d_%s", time.Now().Unix(), agentID)
+	token, err := newSecret("token")
+	if err != nil {
+		return "", err
+	}
+	refreshToken, err := newSecret("refresh")
+	if err != nil {
+		return "", err
+	}
 	expiresAt := time.Now().Add(duration)
 
 	am.tokenMu.Lock()
@@ -134,8 +154,14 @@ func (am *AuthManager) RefreshToken(agentID, oldToken string) (newToken string, 
 	}
 
 	// Issue new token valid for 1 hour
-	newToken = fmt.Sprintf("token_%d_%s", time.Now().Unix(), agentID)
-	newRefreshToken := fmt.Sprintf("refresh_%d_%s", time.Now().Unix(), agentID)
+	newToken, err = newSecret("token")
+	if err != nil {
+		return "", time.Time{}, err
+	}
+	newRefreshToken, err := newSecret("refresh")
+	if err != nil {
+		return "", time.Time{}, err
+	}
 	newExpiresAt := time.Now().Add(refreshInterval)
 
 	am.tokens[newToken] = &TokenInfo{
@@ -156,8 +182,10 @@ func (am *AuthManager) ValidateToken(token string) (string, error) {
 		return "", fmt.Errorf("token required")
 	}
 
-	am.tokenMu.RLock()
-	defer am.tokenMu.RUnlock()
+	// Write lock, not read lock: LastUsed is mutated below, so concurrent
+	// validations of the same token would otherwise race.
+	am.tokenMu.Lock()
+	defer am.tokenMu.Unlock()
 
 	info, ok := am.tokens[token]
 	if !ok {

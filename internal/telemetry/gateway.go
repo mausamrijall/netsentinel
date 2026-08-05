@@ -9,6 +9,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"strconv"
 	"sync"
 	"time"
 
@@ -196,7 +197,7 @@ func (hs *HTTPServer) handleHealth(w http.ResponseWriter, r *http.Request) {
 
 func (hs *HTTPServer) handleGetNodes(w http.ResponseWriter, r *http.Request) {
 	var agents []db.AgentNode
-	if err := hs.repo.db.Find(&agents).Error; err != nil {
+	if err := hs.repo.DB().Find(&agents).Error; err != nil {
 		hs.writeError(w, http.StatusInternalServerError, fmt.Sprintf("database error: %v", err), 500)
 		return
 	}
@@ -229,7 +230,7 @@ func (hs *HTTPServer) handleGetNode(w http.ResponseWriter, r *http.Request) {
 	hostID := chi.URLParam(r, "host_id")
 
 	var agent db.AgentNode
-	if err := hs.repo.db.Where("agent_id = ?", hostID).First(&agent).Error; err != nil {
+	if err := hs.repo.DB().Where("agent_id = ?", hostID).First(&agent).Error; err != nil {
 		if err == gorm.ErrRecordNotFound {
 			hs.writeError(w, http.StatusNotFound, "host not found", 404)
 			return
@@ -263,7 +264,7 @@ func (hs *HTTPServer) handleGetSnapshots(w http.ResponseWriter, r *http.Request)
 	limit := 10
 
 	var snapshots []db.SnapshotRecord
-	if err := hs.repo.db.Where("host_id = ?", hostID).
+	if err := hs.repo.DB().Where("host_id = ?", hostID).
 		Order("created_at DESC").
 		Limit(limit).
 		Find(&snapshots).Error; err != nil {
@@ -279,7 +280,7 @@ func (hs *HTTPServer) handleGetSnapshot(w http.ResponseWriter, r *http.Request) 
 	seqNo := chi.URLParam(r, "seq_no")
 
 	var snapshot db.SnapshotRecord
-	if err := hs.repo.db.Where("host_id = ? AND sequence_no = ?", hostID, seqNo).
+	if err := hs.repo.DB().Where("host_id = ? AND sequence_no = ?", hostID, seqNo).
 		First(&snapshot).Error; err != nil {
 		if err == gorm.ErrRecordNotFound {
 			hs.writeError(w, http.StatusNotFound, "snapshot not found", 404)
@@ -297,7 +298,7 @@ func (hs *HTTPServer) handleGetAnomalies(w http.ResponseWriter, r *http.Request)
 	unresolvedOnly := r.URL.Query().Get("unresolved") == "true"
 	limit := 100
 
-	query := hs.repo.db.Where("1=1")
+	query := hs.repo.DB().Where("1=1")
 	if hostID != "" {
 		query = query.Where("host_id = ?", hostID)
 	}
@@ -336,7 +337,7 @@ func (hs *HTTPServer) handleGetAnomaly(w http.ResponseWriter, r *http.Request) {
 	id := chi.URLParam(r, "id")
 
 	var anomaly db.AnomalyRecord
-	if err := hs.repo.db.Where("id = ?", id).First(&anomaly).Error; err != nil {
+	if err := hs.repo.DB().Where("id = ?", id).First(&anomaly).Error; err != nil {
 		if err == gorm.ErrRecordNotFound {
 			hs.writeError(w, http.StatusNotFound, "anomaly not found", 404)
 			return
@@ -363,9 +364,13 @@ func (hs *HTTPServer) handleGetAnomaly(w http.ResponseWriter, r *http.Request) {
 }
 
 func (hs *HTTPServer) handleResolveAnomaly(w http.ResponseWriter, r *http.Request) {
-	id := chi.URLParam(r, "id")
+	id, err := strconv.ParseUint(chi.URLParam(r, "id"), 10, 64)
+	if err != nil {
+		hs.writeError(w, http.StatusBadRequest, "anomaly id must be a positive integer", 400)
+		return
+	}
 
-	if err := hs.repo.ResolveAnomaly(id); err != nil {
+	if err := hs.repo.ResolveAnomaly(uint(id)); err != nil {
 		hs.writeError(w, http.StatusInternalServerError, fmt.Sprintf("failed to resolve anomaly: %v", err), 500)
 		return
 	}
@@ -375,7 +380,7 @@ func (hs *HTTPServer) handleResolveAnomaly(w http.ResponseWriter, r *http.Reques
 
 func (hs *HTTPServer) handleGetAllowlist(w http.ResponseWriter, r *http.Request) {
 	var rules []db.AllowlistRule
-	if err := hs.repo.db.Find(&rules).Error; err != nil {
+	if err := hs.repo.DB().Find(&rules).Error; err != nil {
 		hs.writeError(w, http.StatusInternalServerError, fmt.Sprintf("database error: %v", err), 500)
 		return
 	}
@@ -390,7 +395,7 @@ func (hs *HTTPServer) handleAddAllowlist(w http.ResponseWriter, r *http.Request)
 		return
 	}
 
-	if err := hs.repo.db.Create(&rule).Error; err != nil {
+	if err := hs.repo.DB().Create(&rule).Error; err != nil {
 		hs.writeError(w, http.StatusInternalServerError, fmt.Sprintf("database error: %v", err), 500)
 		return
 	}
@@ -406,14 +411,14 @@ func (hs *HTTPServer) handleGenerateReport(w http.ResponseWriter, r *http.Reques
 	// If no host_id, get the first agent
 	if hostID == "" {
 		var agent db.AgentNode
-		if err := hs.repo.db.First(&agent).Error; err != nil {
+		if err := hs.repo.DB().First(&agent).Error; err != nil {
 			hs.writeError(w, http.StatusNotFound, "no agents found in database", 404)
 			return
 		}
 		hostID = agent.AgentID
 	}
 
-	auditReport, err := report.NewAuditReport(hs.repo.db, hostID)
+	auditReport, err := report.NewAuditReport(hs.repo.DB(), hostID)
 	if err != nil {
 		hs.writeError(w, http.StatusInternalServerError, fmt.Sprintf("failed to generate report: %v", err), 500)
 		return
@@ -468,14 +473,14 @@ func (hs *HTTPServer) handleExportJSON(w http.ResponseWriter, r *http.Request) {
 	// If no host_id, get the first agent
 	if hostID == "" {
 		var agent db.AgentNode
-		if err := hs.repo.db.First(&agent).Error; err != nil {
+		if err := hs.repo.DB().First(&agent).Error; err != nil {
 			hs.writeError(w, http.StatusNotFound, "no agents found in database", 404)
 			return
 		}
 		hostID = agent.AgentID
 	}
 
-	auditReport, err := report.NewAuditReport(hs.repo.db, hostID)
+	auditReport, err := report.NewAuditReport(hs.repo.DB(), hostID)
 	if err != nil {
 		hs.writeError(w, http.StatusInternalServerError, fmt.Sprintf("failed to generate report: %v", err), 500)
 		return
@@ -498,7 +503,7 @@ func (hs *HTTPServer) handleExportCSV(w http.ResponseWriter, r *http.Request) {
 	if hostID == "" {
 		// If no host_id specified, export all snapshots (fallback)
 		var allSnapshots []db.SnapshotRecord
-		if err := hs.repo.db.Order("created_at DESC").Limit(100).Find(&allSnapshots).Error; err != nil {
+		if err := hs.repo.DB().Order("created_at DESC").Limit(100).Find(&allSnapshots).Error; err != nil {
 			hs.writeError(w, http.StatusInternalServerError, fmt.Sprintf("database error: %v", err), 500)
 			return
 		}
@@ -518,7 +523,7 @@ func (hs *HTTPServer) handleExportCSV(w http.ResponseWriter, r *http.Request) {
 	}
 
 	var snapshot db.SnapshotRecord
-	if err := hs.repo.db.Where("host_id = ?", hostID).
+	if err := hs.repo.DB().Where("host_id = ?", hostID).
 		Order("created_at DESC").
 		First(&snapshot).Error; err != nil {
 		if err == gorm.ErrRecordNotFound {
@@ -645,7 +650,12 @@ func (hs *HTTPServer) handleWebSocket(w http.ResponseWriter, r *http.Request) {
 	}()
 }
 
-// BroadcastAnomaly sends an anomaly to all connected WebSocket clients
+// BroadcastAnomaly sends an anomaly to all connected WebSocket clients.
+//
+// The send is non-blocking: this runs on the telemetry ingestion path, and the
+// broadcast channel is only drained once Start has run. Dropping an alert is
+// preferable to stalling snapshot processing, and matches how run() treats a
+// client whose send buffer is full.
 func (hs *HTTPServer) BroadcastAnomaly(anomaly *db.AnomalyRecord) {
 	response := AnomalyResponse{
 		ID:              anomaly.ID,
@@ -660,7 +670,11 @@ func (hs *HTTPServer) BroadcastAnomaly(anomaly *db.AnomalyRecord) {
 		OccurrenceCount: anomaly.OccurrenceCount,
 		Resolved:        anomaly.Resolved,
 	}
-	hs.broadcaster.broadcast <- response
+
+	select {
+	case hs.broadcaster.broadcast <- response:
+	default:
+	}
 }
 
 // Response helpers
