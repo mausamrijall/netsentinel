@@ -1,7 +1,6 @@
 package tpm
 
 import (
-	"crypto/rand"
 	"crypto/sha256"
 	"encoding/json"
 	"fmt"
@@ -37,7 +36,7 @@ type AuditEntry struct {
 // AuditLogger handles TPM-signed immutable audit logging
 type AuditLogger struct {
 	mu              sync.RWMutex
-	rw              transport.ReadWriter
+	rw              transport.TPMCloser
 	entries         []*AuditEntry
 	outputPath      string
 	counterValue    uint64
@@ -171,22 +170,29 @@ func (al *AuditLogger) signWithTPM(entry *AuditEntry) error {
 		return fmt.Errorf("TPM not available")
 	}
 
-	// Serialize entry
-	entryJSON, _ := json.Marshal(entry)
-
-	// Create TPM quote (attestation)
-	nonce := make([]byte, 32)
-	rand.Read(nonce)
+	// The quote binds the entry to the TPM: the serialized entry is hashed into
+	// the qualifying data, so the resulting signature covers this entry's
+	// contents and not just the PCR state.
+	entryJSON, err := json.Marshal(entry)
+	if err != nil {
+		return fmt.Errorf("marshal entry: %w", err)
+	}
+	qualifying := sha256.Sum256(entryJSON)
 
 	quote := tpm2.Quote{
-		ObjectHandle: tpm2.TPMRHEndorsement,
-		InData:       nonce,
+		SignHandle: tpm2.AuthHandle{
+			Handle: tpm2.TPMRHEndorsement,
+			Auth:   tpm2.PasswordAuth(nil),
+		},
+		QualifyingData: tpm2.TPM2BData{Buffer: qualifying[:]},
 		InScheme: tpm2.TPMTSigScheme{
 			Scheme: tpm2.TPMAlgHMAC,
 		},
-		PCRSelection: tpm2.TPMTSPCRSelection{
-			Hash: tpm2.TPMAlgSHA256,
-			PCRs: []int{1, 7}, // BIOS config + secure boot
+		PCRSelect: tpm2.TPMLPCRSelection{
+			PCRSelections: []tpm2.TPMSPCRSelection{{
+				Hash:      tpm2.TPMAlgSHA256,
+				PCRSelect: tpm2.PCClientCompatible.PCRs(1, 7), // BIOS config + secure boot
+			}},
 		},
 	}
 
@@ -196,21 +202,26 @@ func (al *AuditLogger) signWithTPM(entry *AuditEntry) error {
 		return fmt.Errorf("TPM quote: %w", err)
 	}
 
-	entry.TPMQuote = resp.OutQuote
-	entry.TPMSignature = resp.OutSignature
+	entry.TPMQuote = resp.Quoted.Bytes()
+	entry.TPMSignature = tpm2.Marshal(&resp.Signature)
 	entry.SignatureAlgo = "HMAC-SHA256"
 
 	// Capture PCR state
 	pcrRead := tpm2.PCRRead{
-		PCRSelectionIn: tpm2.TPMTSPCRSelection{
-			Hash: tpm2.TPMAlgSHA256,
-			PCRs: []int{0, 1, 7},
+		PCRSelectionIn: tpm2.TPMLPCRSelection{
+			PCRSelections: []tpm2.TPMSPCRSelection{{
+				Hash:      tpm2.TPMAlgSHA256,
+				PCRSelect: tpm2.PCClientCompatible.PCRs(0, 1, 7),
+			}},
 		},
 	}
 
-	pcrResp, _ := pcrRead.Execute(al.rw)
+	pcrResp, err := pcrRead.Execute(al.rw)
+	if err != nil {
+		return fmt.Errorf("TPM PCR read: %w", err)
+	}
 	for _, digest := range pcrResp.PCRValues.Digests {
-		entry.PCRSnapshot = append(entry.PCRSnapshot, digest...)
+		entry.PCRSnapshot = append(entry.PCRSnapshot, digest.Buffer...)
 	}
 
 	log.Printf("[Audit] Entry signed with TPM (counter: %d)", entry.CounterID)

@@ -28,7 +28,7 @@ type StateDigest struct {
 // TamperDetector monitors system state and detects tampering
 type TamperDetector struct {
 	mu sync.RWMutex
-	rw transport.ReadWriter
+	rw transport.TPMCloser
 
 	// State tracking
 	lastStateHash      string
@@ -103,7 +103,8 @@ func (td *TamperDetector) initializeAttestationKey() error {
 
 // initSoftwareAttestation initializes software attestation fallback
 func (td *TamperDetector) initSoftwareAttestation() {
-	td.attestationKey = sha256Hash([]byte("netsentinel-attestation")).Sum(nil)
+	key := sha256Hash([]byte("netsentinel-attestation"))
+	td.attestationKey = key[:]
 }
 
 // Start begins sending periodic heartbeats
@@ -181,9 +182,11 @@ func (td *TamperDetector) computeStateHashTPM() (string, error) {
 
 	// Read PCRs (system state indicators)
 	pcrRead := tpm2.PCRRead{
-		PCRSelectionIn: tpm2.TPMTSPCRSelection{
-			Hash: tpm2.TPMAlgSHA256,
-			PCRs: []int{0, 1, 7}, // BIOS, firmware config, secure boot
+		PCRSelectionIn: tpm2.TPMLPCRSelection{
+			PCRSelections: []tpm2.TPMSPCRSelection{{
+				Hash:      tpm2.TPMAlgSHA256,
+				PCRSelect: tpm2.PCClientCompatible.PCRs(0, 1, 7), // BIOS, firmware config, secure boot
+			}},
 		},
 	}
 
@@ -195,7 +198,7 @@ func (td *TamperDetector) computeStateHashTPM() (string, error) {
 	// Hash all PCR values together
 	h := sha256.New()
 	for _, digest := range resp.PCRValues.Digests {
-		h.Write(digest)
+		h.Write(digest.Buffer)
 	}
 
 	return hex.EncodeToString(h.Sum(nil)), nil
@@ -236,19 +239,24 @@ func (td *TamperDetector) CreateAttestation(snapshot interface{}) (*StateDigest,
 	// Create TPM quote for remote verification
 	if !td.softwareMode && td.rw != nil {
 		quote := tpm2.Quote{
-			ObjectHandle: tpm2.TPMRHEndorsement,
-			InData:       td.verificationNonce,
+			SignHandle: tpm2.AuthHandle{
+				Handle: tpm2.TPMRHEndorsement,
+				Auth:   tpm2.PasswordAuth(nil),
+			},
+			QualifyingData: tpm2.TPM2BData{Buffer: td.verificationNonce},
 			InScheme: tpm2.TPMTSigScheme{
 				Scheme: tpm2.TPMAlgHMAC,
 			},
-			PCRSelection: tpm2.TPMTSPCRSelection{
-				Hash: tpm2.TPMAlgSHA256,
-				PCRs: []int{1, 7},
+			PCRSelect: tpm2.TPMLPCRSelection{
+				PCRSelections: []tpm2.TPMSPCRSelection{{
+					Hash:      tpm2.TPMAlgSHA256,
+					PCRSelect: tpm2.PCClientCompatible.PCRs(1, 7),
+				}},
 			},
 		}
 
 		if resp, err := quote.Execute(td.rw); err == nil {
-			digest.TPMQuote = resp.OutQuote
+			digest.TPMQuote = resp.Quoted.Bytes()
 			digest.IsAuthentic = true
 		}
 	}

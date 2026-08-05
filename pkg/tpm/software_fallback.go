@@ -63,7 +63,7 @@ func NewSoftwareFallback(hostID string) (*SoftwareFallbackMode, error) {
 
 // deriveKeys derives encryption and signing keys from host identity
 // This allows recovery of keys if needed, but requires knowing host ID
-func (sf *SoftwareFallback) deriveKeys() error {
+func (sf *SoftwareFallbackMode) deriveKeys() error {
 	// Key derivation: KDF(host_id, purpose)
 	purposes := map[string]*[]byte{
 		"sealing":     &sf.sealingKey,
@@ -83,7 +83,7 @@ func (sf *SoftwareFallback) deriveKeys() error {
 }
 
 // SealAllowlistSoftware encrypts allowlist using software-only HMAC
-func (sf *SoftwareFallback) SealAllowlistSoftware(allowlistData []byte) (*SealedAllowlist, error) {
+func (sf *SoftwareFallbackMode) SealAllowlistSoftware(allowlistData []byte) (*SealedAllowlist, error) {
 	sf.mu.Lock()
 	defer sf.mu.Unlock()
 
@@ -111,7 +111,7 @@ func (sf *SoftwareFallback) SealAllowlistSoftware(allowlistData []byte) (*Sealed
 }
 
 // UnsealAllowlistSoftware decrypts and verifies allowlist
-func (sf *SoftwareFallback) UnsealAllowlistSoftware(sealed *SealedAllowlist) ([]byte, error) {
+func (sf *SoftwareFallbackMode) UnsealAllowlistSoftware(sealed *SealedAllowlist) ([]byte, error) {
 	sf.mu.Lock()
 	defer sf.mu.Unlock()
 
@@ -129,7 +129,7 @@ func (sf *SoftwareFallback) UnsealAllowlistSoftware(sealed *SealedAllowlist) ([]
 
 // SignWithSoftware signs data using HMAC-SHA256
 // Provides cryptographic proof of origin (though weaker than TPM)
-func (sf *SoftwareFallback) SignWithSoftware(data []byte) ([]byte, error) {
+func (sf *SoftwareFallbackMode) SignWithSoftware(data []byte) ([]byte, error) {
 	sf.mu.RLock()
 	defer sf.mu.RUnlock()
 
@@ -141,7 +141,7 @@ func (sf *SoftwareFallback) SignWithSoftware(data []byte) ([]byte, error) {
 }
 
 // VerifySignatureSoftware verifies HMAC signature
-func (sf *SoftwareFallback) VerifySignatureSoftware(data, signature []byte) bool {
+func (sf *SoftwareFallbackMode) VerifySignatureSoftware(data, signature []byte) bool {
 	sf.mu.RLock()
 	defer sf.mu.RUnlock()
 
@@ -153,7 +153,7 @@ func (sf *SoftwareFallback) VerifySignatureSoftware(data, signature []byte) bool
 
 // ComputeStateHashSoftware computes software-based state hash
 // Includes: hostname, kernel version, loadavg (coarse indicators)
-func (sf *SoftwareFallback) ComputeStateHashSoftware() string {
+func (sf *SoftwareFallbackMode) ComputeStateHashSoftware() string {
 	sf.mu.Lock()
 	defer sf.mu.Unlock()
 
@@ -183,7 +183,7 @@ func (sf *SoftwareFallback) ComputeStateHashSoftware() string {
 }
 
 // CreateAttestationSoftware creates software-signed attestation
-func (sf *SoftwareFallback) CreateAttestationSoftware() *StateDigest {
+func (sf *SoftwareFallbackMode) CreateAttestationSoftware() *StateDigest {
 	sf.mu.RLock()
 	defer sf.mu.RUnlock()
 
@@ -196,14 +196,13 @@ func (sf *SoftwareFallback) CreateAttestationSoftware() *StateDigest {
 
 	// Sign with software key
 	sig, _ := sf.SignWithSoftware([]byte(digest.Hash))
-	digest.TPMSignature = sig
-	digest.SignatureAlgo = "HMAC-SHA256-software"
+	digest.TPMQuote = sig
 
 	return digest
 }
 
 // GetFallbackStatus returns current fallback mode status
-func (sf *SoftwareFallback) GetFallbackStatus() map[string]interface{} {
+func (sf *SoftwareFallbackMode) GetFallbackStatus() map[string]interface{} {
 	sf.mu.RLock()
 	defer sf.mu.RUnlock()
 
@@ -222,7 +221,7 @@ func (sf *SoftwareFallback) GetFallbackStatus() map[string]interface{} {
 }
 
 // MigrationPath provides guidance for upgrading from software to hardware TPM
-func (sf *SoftwareFallback) MigrationPath() string {
+func (sf *SoftwareFallbackMode) MigrationPath() string {
 	return `
 Software Fallback Mode Detected
 ================================
@@ -258,6 +257,6 @@ For unsupported environments (Docker, some cloud):
 
 // Helper functions
 
-func (sf *SoftwareFallback) currentTimeUnix() int64 {
+func (sf *SoftwareFallbackMode) currentTimeUnix() int64 {
 	return time.Now().Unix()
 }

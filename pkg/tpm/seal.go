@@ -5,7 +5,6 @@ import (
 	"crypto/cipher"
 	"crypto/rand"
 	"crypto/sha256"
-	"encoding/json"
 	"fmt"
 	"io"
 	"log"
@@ -32,7 +31,7 @@ type SealedAllowlist struct {
 // AllowlistSealer handles TPM-based allowlist encryption
 type AllowlistSealer struct {
 	mu              sync.RWMutex
-	rw              transport.ReadWriter
+	rw              transport.TPMCloser
 	primaryKey      tpm2.TPMHandle   // TPM primary key for sealing
 	sealingPCRs     []int            // PCRs to bind to (typically PCR[1] & PCR[7])
 	derivationSalt  []byte           // Salt for key derivation
@@ -189,9 +188,11 @@ func (as *AllowlistSealer) UnsealAllowlist(sealed *SealedAllowlist) ([]byte, err
 // readPCRState reads current PCR values and returns digest
 func (as *AllowlistSealer) readPCRState() ([]byte, error) {
 	pcrRead := tpm2.PCRRead{
-		PCRSelectionIn: tpm2.TPMTSPCRSelection{
-			Hash: tpm2.TPMAlgSHA256,
-			PCRs: as.sealingPCRs,
+		PCRSelectionIn: tpm2.TPMLPCRSelection{
+			PCRSelections: []tpm2.TPMSPCRSelection{{
+				Hash:      tpm2.TPMAlgSHA256,
+				PCRSelect: tpm2.PCClientCompatible.PCRs(as.selectedPCRs()...),
+			}},
 		},
 	}
 
@@ -203,7 +204,7 @@ func (as *AllowlistSealer) readPCRState() ([]byte, error) {
 	// Hash all PCR values together
 	h := sha256.New()
 	for _, digest := range resp.PCRValues.Digests {
-		h.Write(digest)
+		h.Write(digest.Buffer)
 	}
 
 	return h.Sum(nil), nil
@@ -350,5 +351,17 @@ func constantTimeEqual(a, b []byte) bool {
 }
 
 func nowUnix() int64 {
-	return 0 // Placeholder - use time.Now().Unix() in production
+	return time.Now().Unix()
+}
+
+// selectedPCRs adapts the configured PCR indices to the width the selection
+// bitmap builder expects.
+func (as *AllowlistSealer) selectedPCRs() []uint {
+	out := make([]uint, 0, len(as.sealingPCRs))
+	for _, pcr := range as.sealingPCRs {
+		if pcr >= 0 {
+			out = append(out, uint(pcr))
+		}
+	}
+	return out
 }
