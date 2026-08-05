@@ -4,7 +4,7 @@ import (
 	"fmt"
 	"time"
 
-	"gorm.io/clause"
+	"gorm.io/gorm/clause"
 	"gorm.io/gorm"
 )
 

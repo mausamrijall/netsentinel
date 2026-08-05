@@ -1,7 +1,6 @@
 package db
 
 import (
-	"database/sql/driver"
 	"encoding/csv"
 	"encoding/json"
 	"fmt"
@@ -9,7 +8,6 @@ import (
 	"time"
 
 	"gorm.io/datatypes"
-	"gorm.io/gorm"
 )
 
 // AgentNode represents a registered monitoring agent
@@ -21,7 +19,7 @@ type AgentNode struct {
 	Status    string                 `gorm:"index;size:50"` // "active", "inactive", "error"
 	FirstSeen time.Time
 	LastSeen  time.Time
-	Metadata  datatypes.JSONType     `gorm:"type:jsonb;default:'{}'"` // Additional metadata
+	Metadata  datatypes.JSON         `gorm:"type:jsonb;default:'{}'"` // Additional metadata
 	CreatedAt time.Time
 	UpdatedAt time.Time
 }
@@ -37,7 +35,7 @@ type SnapshotRecord struct {
 	SnapshotHash    string                 `gorm:"uniqueIndex:snapshot_hash;size:255"`
 	SocketsCount    int
 	ProcessesCount  int
-	Data            datatypes.JSONType     `gorm:"type:jsonb"` // Full snapshot JSON
+	Data            datatypes.JSON         `gorm:"type:jsonb"` // Full snapshot JSON
 	CreatedAt       time.Time              `gorm:"index"`
 }
 
@@ -59,7 +57,7 @@ type AnomalyRecord struct {
 	OccurrenceCount int
 	Resolved        bool                   `gorm:"index"`
 	ResolvedAt      *time.Time
-	Details         datatypes.JSONType     `gorm:"type:jsonb;default:'{}'"` // Additional context
+	Details         datatypes.JSON         `gorm:"type:jsonb;default:'{}'"` // Additional context
 	CreatedAt       time.Time              `gorm:"index"`
 	UpdatedAt       time.Time
 }
@@ -72,7 +70,7 @@ type AllowlistRule struct {
 	BinaryPath  string                 `gorm:"index;size:255"`
 	User        string                 `gorm:"index;size:100"`
 	AllowAllPorts bool
-	Ports       datatypes.JSONType     `gorm:"type:jsonb;default:'[]'"` // JSON array of ports
+	Ports       datatypes.JSON         `gorm:"type:jsonb;default:'[]'"` // JSON array of ports
 	Notes       string                 `gorm:"type:text"`
 	CreatedAt   time.Time
 	UpdatedAt   time.Time
@@ -83,7 +81,7 @@ type PolicyVersion struct {
 	ID        uint                   `gorm:"primaryKey"`
 	Version   int64                  `gorm:"uniqueIndex"`
 	Type      string                 `gorm:"index;size:100"` // "allowlist", "rules", etc.
-	Content   datatypes.JSONType     `gorm:"type:jsonb"`
+	Content   datatypes.JSON         `gorm:"type:jsonb"`
 	CreatedAt time.Time
 	UpdatedAt time.Time
 }
@@ -197,16 +195,6 @@ func (sr *SnapshotRecord) ExportAsCSV() string {
 	}
 
 	return buf.String()
-}
-
-// Scan implements sql.Scanner interface for JSONB
-func (j datatypes.JSONType) Scan(value interface{}) error {
-	return j.Scan(value)
-}
-
-// Value implements driver.Valuer interface
-func (j datatypes.JSONType) Value() (driver.Value, error) {
-	return j.Value()
 }
 
 // MigrationModels returns all models for AutoMigrate
