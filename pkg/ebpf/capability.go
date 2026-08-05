@@ -4,9 +4,10 @@ import (
 	"fmt"
 	"log"
 	"os"
-	"syscall"
 
 	"github.com/cilium/ebpf"
+	"github.com/cilium/ebpf/features"
+	"golang.org/x/sys/unix"
 )
 
 // KernelCapability represents kernel feature availability
@@ -32,7 +33,7 @@ func ProbeCapabilities() *KernelCapability {
 	log.Printf("[eBPF] Kernel version: %s", cap.KernelVersion)
 
 	// Check BPF support
-	if err := ebpf.HaveProgramType(ebpf.Kprobe); err == nil {
+	if err := features.HaveProgramType(ebpf.Kprobe); err == nil {
 		cap.HasBPF = true
 		log.Printf("[eBPF] ✓ BPF support detected")
 	} else {
@@ -40,13 +41,13 @@ func ProbeCapabilities() *KernelCapability {
 	}
 
 	// Check kprobe support
-	if err := ebpf.HaveProgramType(ebpf.Kprobe); err == nil {
+	if err := features.HaveProgramType(ebpf.Kprobe); err == nil {
 		cap.HasKprobes = true
 		log.Printf("[eBPF] ✓ Kprobe support detected")
 	}
 
 	// Check ring buffer support (5.8+)
-	if err := ebpf.HaveMapType(ebpf.RingBuf); err == nil {
+	if err := features.HaveMapType(ebpf.RingBuf); err == nil {
 		cap.HasRingBuffer = true
 		log.Printf("[eBPF] ✓ Ring buffer support detected (5.8+)")
 	} else {
@@ -68,8 +69,8 @@ func ProbeCapabilities() *KernelCapability {
 	}
 
 	// Get memory lock limit
-	var rlim syscall.Rlimit
-	if err := syscall.Getrlimit(syscall.RLIMIT_MEMLOCK, &rlim); err == nil {
+	var rlim unix.Rlimit
+	if err := unix.Getrlimit(unix.RLIMIT_MEMLOCK, &rlim); err == nil {
 		cap.RLimitMemlockMB = rlim.Cur / (1024 * 1024)
 		log.Printf("[eBPF] RLIMIT_MEMLOCK: %d MB", cap.RLimitMemlockMB)
 
@@ -117,8 +118,8 @@ func hasBTF() bool {
 
 // getKernelVersion parses kernel version from uname
 func getKernelVersion() string {
-	var uname syscall.Utsname
-	if err := syscall.Uname(&uname); err != nil {
+	var uname unix.Utsname
+	if err := unix.Uname(&uname); err != nil {
 		return "unknown"
 	}
 
@@ -143,8 +144,8 @@ func boolStr(b bool) string {
 
 // EnsureRLimitMemlock ensures RLIMIT_MEMLOCK is set high enough
 func EnsureRLimitMemlock(minMB uint64) error {
-	var rlim syscall.Rlimit
-	if err := syscall.Getrlimit(syscall.RLIMIT_MEMLOCK, &rlim); err != nil {
+	var rlim unix.Rlimit
+	if err := unix.Getrlimit(unix.RLIMIT_MEMLOCK, &rlim); err != nil {
 		return fmt.Errorf("get RLIMIT_MEMLOCK: %w", err)
 	}
 
@@ -158,7 +159,7 @@ func EnsureRLimitMemlock(minMB uint64) error {
 	rlim.Cur = newLimit
 	rlim.Max = newLimit
 
-	if err := syscall.Setrlimit(syscall.RLIMIT_MEMLOCK, &rlim); err != nil {
+	if err := unix.Setrlimit(unix.RLIMIT_MEMLOCK, &rlim); err != nil {
 		// Not fatal - log warning and continue
 		log.Printf("[eBPF] Warning: Could not increase RLIMIT_MEMLOCK: %v", err)
 		log.Printf("[eBPF] Try: ulimit -l unlimited  (or run as root)")

@@ -114,7 +114,7 @@ func (ec *EventConsumerV2) loadEBPF(probePath string) error {
 	ec.spec = spec
 
 	// Load and attach eBPF programs
-	coll, err := spec.Load(&ebpf.CollectionOptions{})
+	coll, err := ebpf.NewCollectionWithOptions(spec, ebpf.CollectionOptions{})
 	if err != nil {
 		return fmt.Errorf("load eBPF collection: %w", err)
 	}
@@ -134,9 +134,11 @@ func (ec *EventConsumerV2) loadEBPF(probePath string) error {
 	return nil
 }
 
-// ReadEventInto reads next event using pre-allocated buffer (no alloc)
-// Uses ringbuf.Reader.ReadInto() to minimize allocations at high throughput
-func (ec *EventConsumerV2) ReadEventInto(buf []byte) (interface{}, int, error) {
+// ReadEventInto reads the next event into a caller-owned Record, reusing its
+// RawSample buffer across calls to avoid an allocation per event. The ringbuf
+// reader owns the sample sizing, so the caller passes a Record rather than a
+// byte slice.
+func (ec *EventConsumerV2) ReadEventInto(rec *ringbuf.Record) (interface{}, int, error) {
 	if ec.closed.Load() {
 		return nil, 0, fmt.Errorf("consumer closed")
 	}
@@ -149,15 +151,13 @@ func (ec *EventConsumerV2) ReadEventInto(buf []byte) (interface{}, int, error) {
 		return nil, 0, fmt.Errorf("reader not initialized")
 	}
 
-	// Use ReadInto to avoid allocation
-	n, err := ec.reader.ReadInto(buf)
-	if err != nil {
+	if err := ec.reader.ReadInto(rec); err != nil {
 		atomic.AddUint64(&ec.stats.ReadErrors, 1)
 		return nil, 0, fmt.Errorf("read ring buffer: %w", err)
 	}
 
-	// Parse event based on size
-	sample := buf[:n]
+	sample := rec.RawSample
+	n := len(sample)
 
 	// Detect event type and parse
 	var event interface{}

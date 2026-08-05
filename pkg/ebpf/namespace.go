@@ -256,6 +256,14 @@ func (nr *NamespaceResolver) GetStats() map[string]interface{} {
 	}
 }
 
+// Count returns the number of cached PID-to-namespace entries.
+func (nr *NamespaceResolver) Count() int {
+	nr.mu.RLock()
+	defer nr.mu.RUnlock()
+
+	return len(nr.pidToNamespace)
+}
+
 // Clear removes all cached namespace info
 func (nr *NamespaceResolver) Clear() {
 	nr.mu.Lock()

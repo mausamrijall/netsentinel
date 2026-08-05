@@ -47,7 +47,7 @@ func NewEventConsumer(probePath string) (*EventConsumer, error) {
 	ec.spec = spec
 
 	// Load and attach eBPF programs
-	coll, err := spec.Load(&ebpf.CollectionOptions{})
+	coll, err := ebpf.NewCollectionWithOptions(spec, ebpf.CollectionOptions{})
 	if err != nil {
 		return nil, fmt.Errorf("load eBPF collection: %w", err)
 	}

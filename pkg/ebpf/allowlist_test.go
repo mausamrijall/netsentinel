@@ -3,7 +3,6 @@ package ebpf
 import (
 	"os"
 	"testing"
-	"time"
 )
 
 func TestAllowlistAdd(t *testing.T) {

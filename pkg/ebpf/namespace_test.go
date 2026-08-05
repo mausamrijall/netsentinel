@@ -121,9 +121,11 @@ func TestGetStats(t *testing.T) {
 	resolver := NewNamespaceResolver()
 	defer resolver.Clear()
 
-	// Resolve some PIDs
-	resolver.ResolveNamespace(1)
-	resolver.ResolveNamespace(2)
+	// Own and parent PID: /proc/<pid>/ns/pid is only statable by the owner or
+	// root, so PID 1 silently takes the uncached early-return path when the
+	// suite runs unprivileged.
+	resolver.ResolveNamespace(uint32(os.Getpid()))
+	resolver.ResolveNamespace(uint32(os.Getppid()))
 
 	stats := resolver.GetStats()
 
@@ -140,8 +142,8 @@ func TestClear(t *testing.T) {
 	resolver := NewNamespaceResolver()
 
 	// Add some data
-	resolver.ResolveNamespace(1)
-	resolver.ResolveNamespace(2)
+	resolver.ResolveNamespace(uint32(os.Getpid()))
+	resolver.ResolveNamespace(uint32(os.Getppid()))
 
 	if resolver.Count() == 0 {
 		t.Error("Should have cached entries")
