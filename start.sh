@@ -409,17 +409,72 @@ do_dashboard() {
   echo "🌐 NetSentinel Dashboard - Setup & Launch"
   echo ""
 
-  # Option 1: Use existing dashboard
-  if [ -d "./dashboard" ]; then
-    echo "Dashboard repository found locally"
-    DASHBOARD_DIR="./dashboard"
-    echo "Using: $DASHBOARD_DIR"
+  # Ask user for directory
+  read -p "Where to setup dashboard? (default: ./dashboard): " CUSTOM_DIR
+  DASHBOARD_DIR="${CUSTOM_DIR:-.}/dashboard"
+
+  echo ""
+  echo "━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━"
+  echo "📥 Cloning Dashboard from GitHub"
+  echo "━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━"
+  echo ""
+
+  # Clone dashboard from GitHub if not exists
+  if [ -d "$DASHBOARD_DIR" ]; then
+    echo "Dashboard already exists at: $DASHBOARD_DIR"
+    read -p "Update from GitHub? (y/n): " UPDATE_CHOICE
+    if [ "$UPDATE_CHOICE" = "y" ]; then
+      echo "Pulling latest from GitHub..."
+      cd "$DASHBOARD_DIR"
+      git pull origin main 2>/dev/null || echo "Warning: Could not pull updates"
+      cd - > /dev/null
+    fi
   else
-    # Option 2: Ask for custom directory
-    echo "Where would you like to set up the dashboard?"
-    read -p "Enter directory path (default: ./dashboard): " CUSTOM_DIR
-    DASHBOARD_DIR="${CUSTOM_DIR:-.}/dashboard"
+    # Create parent directory if needed
+    mkdir -p "$(dirname "$DASHBOARD_DIR")"
+
+    echo "Cloning NetSentinel Dashboard from GitHub..."
+    echo "Repository: https://github.com/mausamrijall/netsentinel.git"
+    echo ""
+
+    # Clone just the dashboard directory
+    git clone --depth 1 --filter=blob:none --sparse \
+      https://github.com/mausamrijall/netsentinel.git temp-repo 2>/dev/null
+
+    if [ $? -eq 0 ]; then
+      cd temp-repo
+      git sparse-checkout set dashboard 2>/dev/null
+      cd - > /dev/null
+
+      # Move dashboard to target directory
+      mv temp-repo/dashboard "$DASHBOARD_DIR"
+      rm -rf temp-repo
+
+      if [ -d "$DASHBOARD_DIR" ]; then
+        echo "✓ Dashboard cloned successfully"
+      else
+        echo "❌ Failed to extract dashboard"
+        return 1
+      fi
+    else
+      # Fallback: Clone full repo (slower but more compatible)
+      echo "Cloning full repository (this may take longer)..."
+      git clone https://github.com/mausamrijall/netsentinel.git temp-repo 2>/dev/null
+
+      if [ -d "temp-repo/dashboard" ]; then
+        mkdir -p "$(dirname "$DASHBOARD_DIR")"
+        mv temp-repo/dashboard "$DASHBOARD_DIR"
+        rm -rf temp-repo
+        echo "✓ Dashboard cloned successfully"
+      else
+        echo "❌ Failed to clone dashboard"
+        rm -rf temp-repo
+        return 1
+      fi
+    fi
   fi
+
+  echo ""
 
   echo ""
   echo "━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━"
