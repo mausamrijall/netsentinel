@@ -160,47 +160,47 @@ func (r *AuditReport) GeneratePDF(filename string) error {
 	pdf := gofpdf.New("P", "mm", "A4", "")
 	pdf.AddPage()
 	pdf.SetFont("Arial", "B", 20)
-	pdf.Cell(0, 15, "NetSentinel Security Audit Report", 0, 1, "C")
+	pdf.CellFormat(0, 15, "NetSentinel Security Audit Report", "0", 1, "C", false, 0, "")
 
 	pdf.SetFont("Arial", "", 10)
 	pdf.SetTextColor(100, 100, 100)
-	pdf.Cell(0, 5, fmt.Sprintf("Host: %s", r.Hostname), 0, 1, "")
-	pdf.Cell(0, 5, fmt.Sprintf("Report Date: %s", r.ReportDate.Format("2006-01-02 15:04 MST")), 0, 1, "")
-	pdf.Cell(0, 5, fmt.Sprintf("Risk Score: %.1f/10.0", r.RiskScore), 0, 1, "")
+	pdf.CellFormat(0, 5, fmt.Sprintf("Host: %s", r.Hostname), "0", 1, "", false, 0, "")
+	pdf.CellFormat(0, 5, fmt.Sprintf("Report Date: %s", r.ReportDate.Format("2006-01-02 15:04 MST")), "0", 1, "", false, 0, "")
+	pdf.CellFormat(0, 5, fmt.Sprintf("Risk Score: %.1f/10.0", r.RiskScore), "0", 1, "", false, 0, "")
 	pdf.SetTextColor(0, 0, 0)
 	pdf.Ln(5)
 
 	// Executive Summary
 	pdf.SetFont("Arial", "B", 14)
-	pdf.Cell(0, 10, "Executive Summary", 0, 1, "")
+	pdf.CellFormat(0, 10, "Executive Summary", "0", 1, "", false, 0, "")
 	pdf.SetFont("Arial", "", 10)
-	pdf.MultiCell(0, 5, r.ExecSummary, 0, "J")
+	pdf.MultiCell(0, 5, r.ExecSummary, "0", "J", false)
 	pdf.Ln(5)
 
 	// Key Metrics
 	pdf.SetFont("Arial", "B", 12)
-	pdf.Cell(0, 8, "Key Metrics", 0, 1, "")
+	pdf.CellFormat(0, 8, "Key Metrics", "0", 1, "", false, 0, "")
 	pdf.SetFont("Arial", "", 10)
 
 	pdf.SetFillColor(220, 220, 220)
-	pdf.Cell(50, 6, "Total Sockets", 1, 0, "L", true)
-	pdf.Cell(50, 6, fmt.Sprintf("%d", r.TotalSockets), 1, 1, "L", true)
+	pdf.CellFormat(50, 6, "Total Sockets", "1", 0, "L", true, 0, "")
+	pdf.CellFormat(50, 6, fmt.Sprintf("%d", r.TotalSockets), "1", 1, "L", true, 0, "")
 
-	pdf.Cell(50, 6, "Total Processes", 1, 0, "L", false)
-	pdf.Cell(50, 6, fmt.Sprintf("%d", r.TotalProcesses), 1, 1, "L", false)
+	pdf.CellFormat(50, 6, "Total Processes", "1", 0, "L", false, 0, "")
+	pdf.CellFormat(50, 6, fmt.Sprintf("%d", r.TotalProcesses), "1", 1, "L", false, 0, "")
 
-	pdf.Cell(50, 6, "Findings", 1, 0, "L", true)
-	pdf.Cell(50, 6, fmt.Sprintf("%d", r.FindingsCount), 1, 1, "L", true)
+	pdf.CellFormat(50, 6, "Findings", "1", 0, "L", true, 0, "")
+	pdf.CellFormat(50, 6, fmt.Sprintf("%d", r.FindingsCount), "1", 1, "L", true, 0, "")
 
-	pdf.Cell(50, 6, "Scan Period", 1, 0, "L", false)
-	pdf.Cell(50, 6, r.ScanPeriod, 1, 1, "L", false)
+	pdf.CellFormat(50, 6, "Scan Period", "1", 0, "L", false, 0, "")
+	pdf.CellFormat(50, 6, r.ScanPeriod, "1", 1, "L", false, 0, "")
 
 	pdf.Ln(5)
 
 	// Findings
 	if len(r.Findings) > 0 {
 		pdf.SetFont("Arial", "B", 14)
-		pdf.Cell(0, 10, fmt.Sprintf("Findings (%d)", len(r.Findings)), 0, 1, "")
+		pdf.CellFormat(0, 10, fmt.Sprintf("Findings (%d)", len(r.Findings)), "0", 1, "", false, 0, "")
 
 		for _, finding := range r.Findings {
 			pdf.SetFont("Arial", "B", 11)
@@ -218,13 +218,13 @@ func (r *AuditReport) GeneratePDF(filename string) error {
 				pdf.SetTextColor(76, 175, 80) // Green
 			}
 
-			pdf.Cell(0, 7, fmt.Sprintf("%s [%s]", finding.Title, finding.Severity), 0, 1, "")
+			pdf.CellFormat(0, 7, fmt.Sprintf("%s [%s]", finding.Title, finding.Severity), "0", 1, "", false, 0, "")
 			pdf.SetTextColor(0, 0, 0)
 
 			pdf.SetFont("Arial", "", 9)
-			pdf.MultiCell(0, 4, fmt.Sprintf("Description: %s", finding.Description), 0, "J")
-			pdf.MultiCell(0, 4, fmt.Sprintf("Remediation: %s", finding.Remediation), 0, "J")
-			pdf.MultiCell(0, 4, fmt.Sprintf("Evidence: %s", finding.Evidence), 0, "J")
+			pdf.MultiCell(0, 4, fmt.Sprintf("Description: %s", finding.Description), "0", "J", false)
+			pdf.MultiCell(0, 4, fmt.Sprintf("Remediation: %s", finding.Remediation), "0", "J", false)
+			pdf.MultiCell(0, 4, fmt.Sprintf("Evidence: %s", finding.Evidence), "0", "J", false)
 			pdf.Ln(3)
 		}
 	}
@@ -232,18 +232,18 @@ func (r *AuditReport) GeneratePDF(filename string) error {
 	// Recommendations
 	if len(r.Recommendations) > 0 {
 		pdf.SetFont("Arial", "B", 14)
-		pdf.Cell(0, 10, "Recommendations", 0, 1, "")
+		pdf.CellFormat(0, 10, "Recommendations", "0", 1, "", false, 0, "")
 		pdf.SetFont("Arial", "", 10)
 
 		for i, rec := range r.Recommendations {
-			pdf.MultiCell(0, 5, fmt.Sprintf("%d. %s", i+1, rec), 0, "J")
+			pdf.MultiCell(0, 5, fmt.Sprintf("%d. %s", i+1, rec), "0", "J", false)
 		}
 		pdf.Ln(5)
 	}
 
 	// Compliance Status
 	pdf.SetFont("Arial", "B", 14)
-	pdf.Cell(0, 10, "Compliance Status", 0, 1, "")
+	pdf.CellFormat(0, 10, "Compliance Status", "0", 1, "", false, 0, "")
 	pdf.SetFont("Arial", "", 10)
 
 	for framework, compliant := range r.ComplianceStatus {
@@ -254,21 +254,21 @@ func (r *AuditReport) GeneratePDF(filename string) error {
 			color = "Green"
 		}
 
-		pdf.Cell(50, 6, framework, 1, 0, "L")
+		pdf.CellFormat(50, 6, framework, "1", 0, "L", false, 0, "")
 
 		if color == "Red" {
 			pdf.SetTextColor(244, 67, 54)
 		} else {
 			pdf.SetTextColor(76, 175, 80)
 		}
-		pdf.Cell(50, 6, status, 1, 1, "L")
+		pdf.CellFormat(50, 6, status, "1", 1, "L", false, 0, "")
 		pdf.SetTextColor(0, 0, 0)
 	}
 
 	// Footer
 	pdf.SetY(-15)
 	pdf.SetFont("Arial", "I", 8)
-	pdf.Cell(0, 10, fmt.Sprintf("Page %d | Confidential - This report contains sensitive security information", pdf.PageNo()), 0, 0, "C")
+	pdf.CellFormat(0, 10, fmt.Sprintf("Page %d | Confidential - This report contains sensitive security information", pdf.PageNo()), "0", 0, "C", false, 0, "")
 
 	return pdf.OutputFileAndClose(filename)
 }
