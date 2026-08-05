@@ -4,6 +4,7 @@ import (
 	"crypto/sha256"
 	"encoding/binary"
 	"encoding/hex"
+	"sort"
 )
 
 // computeSnapshotHashOptimized creates a SHA256 hash without JSON marshaling allocations
@@ -57,10 +58,14 @@ func computeSnapshotHashOptimized(snap *SocketSnapshot) string {
 		h.Write([]byte("\x01")) // Socket end separator
 	}
 
-	// Hash process info in deterministic order
-	// Note: Range over map gives randomized order, so we need sorted iteration
-	// For now, use map iteration (acceptable trade-off for simpler code)
+	// Hash process info in deterministic order. Map iteration order is randomized,
+	// so PIDs must be sorted or identical snapshots would produce different hashes.
+	pids := make([]uint32, 0, len(snap.Processes))
 	for pid := range snap.Processes {
+		pids = append(pids, pid)
+	}
+	sort.Slice(pids, func(i, j int) bool { return pids[i] < pids[j] })
+	for _, pid := range pids {
 		// PID (uint32)
 		pidBytes := make([]byte, 4)
 		binary.BigEndian.PutUint32(pidBytes, pid)

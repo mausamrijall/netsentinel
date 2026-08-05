@@ -4,6 +4,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"sort"
 	"sync"
 	"time"
 )
@@ -147,13 +148,16 @@ func computeSnapshotHash(snap *SocketSnapshot) string {
 		h.Write(data)
 	}
 
-	// Include process info in hash
-	if snap.Processes != nil {
-		// Sort PIDs for consistent hash
-		for pid := range snap.Processes {
-			data, _ := json.Marshal(pid)
-			h.Write(data)
-		}
+	// Include process info in hash. Map iteration order is randomized, so PIDs
+	// must be sorted or identical snapshots would produce different hashes.
+	pids := make([]uint32, 0, len(snap.Processes))
+	for pid := range snap.Processes {
+		pids = append(pids, pid)
+	}
+	sort.Slice(pids, func(i, j int) bool { return pids[i] < pids[j] })
+	for _, pid := range pids {
+		data, _ := json.Marshal(pid)
+		h.Write(data)
 	}
 
 	return hex.EncodeToString(h.Sum(nil))
