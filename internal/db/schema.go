@@ -127,7 +127,6 @@ func (AlertLog) TableName() string {
 func (sr *SnapshotRecord) ExportAsCSV() string {
 	var buf strings.Builder
 	w := csv.NewWriter(&buf)
-	defer w.Flush()
 
 	// Header section
 	w.Write([]string{"NetSentinel Process Snapshot"})
@@ -193,6 +192,11 @@ func (sr *SnapshotRecord) ExportAsCSV() string {
 		// Empty data
 		w.Write([]string{"(no data)", "", "", "", "", "", ""})
 	}
+
+	// Flush must run before reading buf: csv.Writer buffers internally, so a
+	// deferred Flush would fire after the return value is evaluated and yield
+	// an empty string.
+	w.Flush()
 
 	return buf.String()
 }

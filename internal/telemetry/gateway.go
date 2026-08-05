@@ -10,6 +10,7 @@ import (
 	"os"
 	"path/filepath"
 	"strconv"
+	"strings"
 	"sync"
 	"time"
 
@@ -549,6 +550,23 @@ func (hs *HTTPServer) handleDownloadExport(w http.ResponseWriter, r *http.Reques
 		format = "pdf"
 	}
 
+	// Both segments land in a filesystem path, and filepath.Join resolves "..",
+	// so unvalidated input here would serve any file the process can read.
+	mimeTypes := map[string]string{
+		"pdf":  "application/pdf",
+		"csv":  "text/csv",
+		"json": "application/json",
+	}
+	mimeType, ok := mimeTypes[format]
+	if !ok {
+		hs.writeError(w, http.StatusBadRequest, "format must be one of: pdf, csv, json", 400)
+		return
+	}
+	if exportID == "" || exportID != filepath.Base(exportID) || strings.ContainsAny(exportID, `/\`) {
+		hs.writeError(w, http.StatusBadRequest, "invalid export id", 400)
+		return
+	}
+
 	outputDir := "/tmp/netsentinel-reports"
 	filePath := filepath.Join(outputDir, exportID+"."+format)
 
@@ -563,13 +581,6 @@ func (hs *HTTPServer) handleDownloadExport(w http.ResponseWriter, r *http.Reques
 		return
 	}
 	defer file.Close()
-
-	mimeType := "application/pdf"
-	if format == "csv" {
-		mimeType = "text/csv"
-	} else if format == "json" {
-		mimeType = "application/json"
-	}
 
 	w.Header().Set("Content-Type", mimeType)
 	w.Header().Set("Content-Disposition", fmt.Sprintf("attachment; filename=%s.%s", exportID, format))
