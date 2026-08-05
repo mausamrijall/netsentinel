@@ -129,8 +129,11 @@ func (AlertLog) TableName() string {
 func (sr *SnapshotRecord) ExportAsCSV() string {
 	var buf strings.Builder
 	w := csv.NewWriter(&buf)
+	defer w.Flush()
 
-	w.Write([]string{"Snapshot Export"})
+	// Header section
+	w.Write([]string{"NetSentinel Process Snapshot"})
+	w.Write([]string{})
 	w.Write([]string{"Host ID", sr.HostID})
 	w.Write([]string{"Timestamp", sr.Timestamp.Format("2006-01-02 15:04:05")})
 	w.Write([]string{"Sequence No", fmt.Sprintf("%d", sr.SequenceNo)})
@@ -138,27 +141,61 @@ func (sr *SnapshotRecord) ExportAsCSV() string {
 	w.Write([]string{"Processes Count", fmt.Sprintf("%d", sr.ProcessesCount)})
 	w.Write([]string{})
 
-	var snapData map[string]interface{}
-	if err := json.Unmarshal(sr.Data, &snapData); err == nil {
-		if sockets, ok := snapData["sockets"].([]interface{}); ok {
-			w.Write([]string{"Protocol", "Local Address", "Local Port", "Remote Address", "Remote Port", "State", "Process"})
-			for _, s := range sockets {
-				if socket, ok := s.(map[string]interface{}); ok {
-					w.Write([]string{
-						fmt.Sprintf("%v", socket["protocol"]),
-						fmt.Sprintf("%v", socket["local_address"]),
-						fmt.Sprintf("%v", socket["local_port"]),
-						fmt.Sprintf("%v", socket["remote_address"]),
-						fmt.Sprintf("%v", socket["remote_port"]),
-						fmt.Sprintf("%v", socket["state"]),
-						fmt.Sprintf("%v", socket["process_name"]),
-					})
+	// Socket data section
+	w.Write([]string{"Protocol", "Local Address", "Local Port", "Remote Address", "Remote Port", "State", "Process Name"})
+
+	// Parse and write socket data
+	if len(sr.Data) > 0 {
+		var snapData map[string]interface{}
+		if err := json.Unmarshal(sr.Data, &snapData); err == nil {
+			if sockets, ok := snapData["sockets"].([]interface{}); ok && len(sockets) > 0 {
+				for _, s := range sockets {
+					if socket, ok := s.(map[string]interface{}); ok {
+						protocol := "N/A"
+						if p, ok := socket["protocol"]; ok {
+							protocol = fmt.Sprintf("%v", p)
+						}
+						localAddr := "N/A"
+						if a, ok := socket["local_address"]; ok {
+							localAddr = fmt.Sprintf("%v", a)
+						}
+						localPort := "N/A"
+						if p, ok := socket["local_port"]; ok {
+							localPort = fmt.Sprintf("%v", p)
+						}
+						remoteAddr := "N/A"
+						if a, ok := socket["remote_address"]; ok {
+							remoteAddr = fmt.Sprintf("%v", a)
+						}
+						remotePort := "N/A"
+						if p, ok := socket["remote_port"]; ok {
+							remotePort = fmt.Sprintf("%v", p)
+						}
+						state := "N/A"
+						if s, ok := socket["state"]; ok {
+							state = fmt.Sprintf("%v", s)
+						}
+						process := "N/A"
+						if pn, ok := socket["process_name"]; ok {
+							process = fmt.Sprintf("%v", pn)
+						}
+
+						w.Write([]string{protocol, localAddr, localPort, remoteAddr, remotePort, state, process})
+					}
 				}
+			} else {
+				// No sockets in data
+				w.Write([]string{"(no socket data)", "", "", "", "", "", ""})
 			}
+		} else {
+			// JSON parse error
+			w.Write([]string{"(error parsing data)", "", "", "", "", "", ""})
 		}
+	} else {
+		// Empty data
+		w.Write([]string{"(no data)", "", "", "", "", "", ""})
 	}
 
-	w.Flush()
 	return buf.String()
 }
 

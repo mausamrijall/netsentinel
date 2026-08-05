@@ -402,9 +402,15 @@ func (hs *HTTPServer) handleAddAllowlist(w http.ResponseWriter, r *http.Request)
 
 func (hs *HTTPServer) handleGenerateReport(w http.ResponseWriter, r *http.Request) {
 	hostID := r.URL.Query().Get("host_id")
+
+	// If no host_id, get the first agent
 	if hostID == "" {
-		hs.writeError(w, http.StatusBadRequest, "missing host_id parameter", 400)
-		return
+		var agent db.AgentNode
+		if err := hs.repo.db.First(&agent).Error; err != nil {
+			hs.writeError(w, http.StatusNotFound, "no agents found in database", 404)
+			return
+		}
+		hostID = agent.AgentID
 	}
 
 	auditReport, err := report.NewAuditReport(hs.repo.db, hostID)
@@ -423,11 +429,18 @@ func (hs *HTTPServer) handleGenerateReport(w http.ResponseWriter, r *http.Reques
 		return
 	}
 
+	// Verify the PDF was created
+	if _, err := os.Stat(pdfPath); err != nil {
+		hs.writeError(w, http.StatusInternalServerError, "PDF file was not created on disk", 500)
+		return
+	}
+
 	hs.writeSuccess(w, map[string]string{
 		"report_id": reportID,
 		"status":    "generated",
 		"path":      pdfPath,
 		"format":    "pdf",
+		"message":   fmt.Sprintf("PDF report generated at %s", pdfPath),
 	})
 }
 
@@ -451,9 +464,15 @@ func (hs *HTTPServer) handleGetReport(w http.ResponseWriter, r *http.Request) {
 
 func (hs *HTTPServer) handleExportJSON(w http.ResponseWriter, r *http.Request) {
 	hostID := r.URL.Query().Get("host_id")
+
+	// If no host_id, get the first agent
 	if hostID == "" {
-		hs.writeError(w, http.StatusBadRequest, "missing host_id parameter", 400)
-		return
+		var agent db.AgentNode
+		if err := hs.repo.db.First(&agent).Error; err != nil {
+			hs.writeError(w, http.StatusNotFound, "no agents found in database", 404)
+			return
+		}
+		hostID = agent.AgentID
 	}
 
 	auditReport, err := report.NewAuditReport(hs.repo.db, hostID)
@@ -477,7 +496,24 @@ func (hs *HTTPServer) handleExportJSON(w http.ResponseWriter, r *http.Request) {
 func (hs *HTTPServer) handleExportCSV(w http.ResponseWriter, r *http.Request) {
 	hostID := r.URL.Query().Get("host_id")
 	if hostID == "" {
-		hs.writeError(w, http.StatusBadRequest, "missing host_id parameter", 400)
+		// If no host_id specified, export all snapshots (fallback)
+		var allSnapshots []db.SnapshotRecord
+		if err := hs.repo.db.Order("created_at DESC").Limit(100).Find(&allSnapshots).Error; err != nil {
+			hs.writeError(w, http.StatusInternalServerError, fmt.Sprintf("database error: %v", err), 500)
+			return
+		}
+
+		if len(allSnapshots) == 0 {
+			hs.writeError(w, http.StatusNotFound, "no snapshots found in database", 404)
+			return
+		}
+
+		// Export the latest snapshot
+		csv := allSnapshots[0].ExportAsCSV()
+		w.Header().Set("Content-Type", "text/csv")
+		w.Header().Set("Content-Disposition", "attachment; filename=snapshot-latest.csv")
+		w.WriteHeader(http.StatusOK)
+		w.Write([]byte(csv))
 		return
 	}
 
@@ -486,7 +522,7 @@ func (hs *HTTPServer) handleExportCSV(w http.ResponseWriter, r *http.Request) {
 		Order("created_at DESC").
 		First(&snapshot).Error; err != nil {
 		if err == gorm.ErrRecordNotFound {
-			hs.writeError(w, http.StatusNotFound, "no snapshots found for host", 404)
+			hs.writeError(w, http.StatusNotFound, fmt.Sprintf("no snapshots found for host: %s", hostID), 404)
 			return
 		}
 		hs.writeError(w, http.StatusInternalServerError, fmt.Sprintf("database error: %v", err), 500)
