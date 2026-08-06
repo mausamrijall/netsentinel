@@ -30,6 +30,7 @@ type HTTPServer struct {
 	authMgr     *AuthManager
 	addr        string
 	broadcaster *AlertBroadcaster
+	srv         *http.Server
 	mu          sync.RWMutex
 }
 
@@ -144,14 +145,32 @@ func (hs *HTTPServer) setupRoutes() {
 func (hs *HTTPServer) Start() error {
 	go hs.broadcaster.run()
 
+	hs.mu.Lock()
+	hs.srv = &http.Server{Addr: hs.addr, Handler: hs.router}
+	srv := hs.srv
+	hs.mu.Unlock()
+
 	log.Printf("starting HTTP server on %s\n", hs.addr)
-	return http.ListenAndServe(hs.addr, hs.router)
+	if err := srv.ListenAndServe(); err != nil && err != http.ErrServerClosed {
+		return err
+	}
+	return nil
 }
 
 // Close gracefully shuts down the server
 func (hs *HTTPServer) Close() error {
 	hs.broadcaster.stop()
-	return nil
+
+	hs.mu.RLock()
+	srv := hs.srv
+	hs.mu.RUnlock()
+	if srv == nil {
+		return nil
+	}
+
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	return srv.Shutdown(ctx)
 }
 
 // Middleware
