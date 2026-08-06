@@ -61,7 +61,17 @@ export function useAPI<T>(
       }
 
       const result = await response.json()
-      setData(result)
+      // The REST API wraps every payload as {success, data}. Callers type the
+      // result as the payload itself, so returning the envelope makes them call
+      // array methods on an object and crash the page.
+      if (result && typeof result === 'object' && 'success' in result) {
+        if (!result.success) {
+          throw new Error(result.error || 'API returned an unsuccessful response')
+        }
+        setData(result.data ?? null)
+      } else {
+        setData(result)
+      }
       setLastFetched(new Date())
     } catch (err) {
       const error = err instanceof Error ? err : new Error('Unknown error')

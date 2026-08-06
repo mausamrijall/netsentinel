@@ -3,23 +3,18 @@ const nextConfig = {
   reactStrictMode: true,
   swcMinify: true,
 
-  // Environment variables
-  env: {
-    NEXT_PUBLIC_API_URL: process.env.REACT_APP_API_URL || 'http://localhost:8080/api/v1',
-    NEXT_PUBLIC_WS_URL: process.env.REACT_APP_WS_URL || 'ws://localhost:8080/ws',
-  },
+  // NEXT_PUBLIC_API_URL / NEXT_PUBLIC_WS_URL come from .env.local, which start.sh
+  // generates with the detected host IP. An `env` block here would take priority
+  // over that file and pin every deployment to localhost.
 
   // API rewrites for development
+  // Note: WebSocket connections use client-side NEXT_PUBLIC_WS_URL (ws:// URLs can't be rewritten)
   async rewrites() {
     if (process.env.NODE_ENV === 'development') {
       return [
         {
           source: '/api/v1/:path*',
           destination: 'http://localhost:8080/api/v1/:path*',
-        },
-        {
-          source: '/ws/:path*',
-          destination: 'ws://localhost:8080/ws/:path*',
         },
       ]
     }
