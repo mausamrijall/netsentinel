@@ -17,7 +17,6 @@ NC='\033[0m' # No Color
 
 # Configuration
 LICENSE_FILE="${LICENSE_FILE:-./LICENSE.json}"
-API_URL="${API_URL:-http://localhost:8080}"
 AGENT_LOG="${AGENT_LOG:-/var/log/netsentinel/agent.log}"
 SERVICE_NAME="netsentinel"
 
@@ -52,63 +51,148 @@ ARCH=$(detect_arch)
 OS=$(detect_os)
 AGENT_BIN="${AGENT_BIN:-./netsentinel-agent-linux-${ARCH}}"
 
-# Firewall automation (Bug #5 fix: auto-open ports 8080 & 3000)
+# Installed layout. INSTALL_DIR/AGENT_DEST are the single source of truth for
+# where the binary lands, so the systemd unit can never drift from the copy.
+INSTALL_DIR="${INSTALL_DIR:-/opt/netsentinel}"
+AGENT_DEST="${AGENT_DEST:-$INSTALL_DIR/agent}"
+CONFIG_DIR="${CONFIG_DIR:-/etc/netsentinel}"
+ENV_FILE="${ENV_FILE:-$CONFIG_DIR/netsentinel.env}"
+
+# Ports the control plane listens on. Defaults match cmd/server/main.go, which
+# reads http.port=8080 and grpc.port=50051.
+GATEWAY_PORT="${GATEWAY_PORT:-8080}"
+GRPC_PORT="${GRPC_PORT:-50051}"
+DASHBOARD_PORT="${DASHBOARD_PORT:-3000}"
+
+API_URL="${API_URL:-http://localhost:$GATEWAY_PORT}"
+
+# Resolve the address other hosts can actually reach us on.
+#
+# `hostname -I` is unusable here: it returns every address, including docker and
+# lxc bridges (172.17.0.1, 10.0.3.1) in no guaranteed order, so taking $1 can
+# hand out an address that is only routable inside a container. Asking the
+# routing table which source IP it would use to leave the box gives the real
+# egress address. The external lookup is a last resort for hosts with no
+# default route, and is the only step that touches the network.
+get_host_ip() {
+  local ip=""
+
+  if command -v ip &> /dev/null; then
+    ip=$(ip route get 1.1.1.1 2>/dev/null | awk '{for(i=1;i<=NF;i++) if($i=="src"){print $(i+1); exit}}')
+  fi
+
+  if [ -z "$ip" ] && command -v hostname &> /dev/null; then
+    # Skip loopback and the usual container bridge ranges.
+    ip=$(hostname -I 2>/dev/null | tr ' ' '\n' \
+      | grep -E '^[0-9]+\.[0-9]+\.[0-9]+\.[0-9]+$' \
+      | grep -vE '^(127\.|172\.1[6-9]\.|172\.2[0-9]\.|172\.3[0-1]\.|10\.0\.3\.)' \
+      | head -1)
+  fi
+
+  if [ -z "$ip" ] && [ "${ALLOW_EXTERNAL_IP_LOOKUP:-yes}" = "yes" ] && command -v curl &> /dev/null; then
+    ip=$(curl -s --max-time 3 https://api.ipify.org 2>/dev/null \
+      | grep -E '^[0-9]+\.[0-9]+\.[0-9]+\.[0-9]+$')
+  fi
+
+  # Always succeed: callers run under `set -e`, and an assignment from a
+  # command substitution inherits its exit status, so returning non-zero on an
+  # undetectable IP would abort the whole script instead of falling back.
+  [ -n "$ip" ] && printf '%s' "$ip"
+  return 0
+}
+
+# Firewall automation (Bug #5 fix). Opens the gateway, gRPC ingestion and
+# dashboard ports. gRPC matters: agents submit telemetry there, so leaving 50051
+# closed makes a remote agent look silent and trips the dead-man's switch.
 open_firewall_ports() {
-  echo "🔓 Opening firewall ports (8080, 3000)..."
+  local ports="$GATEWAY_PORT $GRPC_PORT $DASHBOARD_PORT"
+  echo "🔓 Opening firewall ports (${ports// /, })..."
 
   if command -v ufw &> /dev/null; then
-    echo "  ✓ Using UFW (Ubuntu/Debian)"
-    sudo ufw allow 8080/tcp > /dev/null 2>&1 || true
-    sudo ufw allow 3000/tcp > /dev/null 2>&1 || true
-    echo "  ✓ Ports opened: 8080/tcp, 3000/tcp"
+    echo "  ✓ Using UFW (Ubuntu/Debian/Kali)"
+    for p in $ports; do
+      sudo ufw allow "$p"/tcp > /dev/null 2>&1 || echo "  ⚠️  Failed to open $p/tcp"
+    done
   elif command -v firewall-cmd &> /dev/null; then
-    echo "  ✓ Using firewalld (CentOS/RHEL)"
-    sudo firewall-cmd --permanent --add-port=8080/tcp > /dev/null 2>&1 || true
-    sudo firewall-cmd --permanent --add-port=3000/tcp > /dev/null 2>&1 || true
+    echo "  ✓ Using firewalld (CentOS/RHEL/Fedora)"
+    for p in $ports; do
+      sudo firewall-cmd --permanent --add-port="$p"/tcp > /dev/null 2>&1 || echo "  ⚠️  Failed to open $p/tcp"
+    done
     sudo firewall-cmd --reload > /dev/null 2>&1 || true
-    echo "  ✓ Ports opened: 8080/tcp, 3000/tcp"
   elif command -v iptables &> /dev/null; then
     echo "  ✓ Using iptables (fallback)"
-    sudo iptables -A INPUT -p tcp --dport 8080 -j ACCEPT 2>/dev/null || true
-    sudo iptables -A INPUT -p tcp --dport 3000 -j ACCEPT 2>/dev/null || true
-    echo "  ✓ Ports opened: 8080/tcp, 3000/tcp"
+    for p in $ports; do
+      # -C tests for an existing rule first: -A on every run would stack
+      # duplicate ACCEPTs each time setup is re-run.
+      if ! sudo iptables -C INPUT -p tcp --dport "$p" -j ACCEPT > /dev/null 2>&1; then
+        sudo iptables -I INPUT -p tcp --dport "$p" -j ACCEPT > /dev/null 2>&1 || echo "  ⚠️  Failed to open $p/tcp"
+      fi
+    done
+    # iptables rules are lost on reboot unless something persists them.
+    if command -v netfilter-persistent &> /dev/null; then
+      sudo netfilter-persistent save > /dev/null 2>&1 || true
+      echo "  ✓ Rules persisted via netfilter-persistent"
+    else
+      echo "  ⚠️  iptables rules are not persistent across reboot"
+      echo "     Install iptables-persistent to keep them."
+    fi
   else
-    echo "  ⚠️  No firewall detected - manual port opening may be required"
+    echo "  ⚠️  No firewall tool found (ufw/firewall-cmd/iptables)"
+    echo "     Open these ports manually: ${ports// /, }"
     return 1
   fi
+
+  echo "  ✓ Ports opened: ${ports// /, }"
   return 0
+}
+
+# Write the environment file the systemd unit loads, so ports and log level are
+# changeable without editing the unit.
+write_env_file() {
+  local host_ip="$1"
+
+  sudo mkdir -p "$CONFIG_DIR"
+  sudo tee "$ENV_FILE" > /dev/null << EOF
+# Auto-generated by NetSentinel setup. Edit and restart:
+#   sudo systemctl restart $SERVICE_NAME
+NETSENTINEL_HOST_IP=$host_ip
+NETSENTINEL_GATEWAY_PORT=$GATEWAY_PORT
+NETSENTINEL_GRPC_PORT=$GRPC_PORT
+NETSENTINEL_LOG_LEVEL=info
+EOF
+  sudo chmod 644 "$ENV_FILE"
+  echo "  ✓ Environment file written: $ENV_FILE"
 }
 
 # IP detection and dashboard configuration (Bug #5 fix: dynamic .env.local generation)
 configure_dashboard() {
   echo "🌐 Configuring dashboard environment..."
 
-  # Detect host IP
-  local HOST_IP=$(hostname -I 2>/dev/null | awk '{print $1}')
+  local HOST_IP
+  HOST_IP=$(get_host_ip)
   if [ -z "$HOST_IP" ]; then
-    # Fallback: use localhost for local-only deployments
     HOST_IP="127.0.0.1"
-    echo "  ⚠️  Could not detect host IP, using localhost (local-only mode)"
+    echo "  ⚠️  Could not detect a routable IP, using localhost (local-only mode)"
+    echo "     The dashboard will not be reachable from other machines."
   else
     echo "  ✓ Host IP detected: $HOST_IP"
   fi
 
-  # Generate dashboard .env.local
   if [ -d "./dashboard" ]; then
     cat > ./dashboard/.env.local << EOF
 # Auto-generated by NetSentinel setup
-NEXT_PUBLIC_API_URL=http://${HOST_IP}:8080
-NEXT_PUBLIC_WS_URL=ws://${HOST_IP}:8080/ws
-NEXT_PUBLIC_DASHBOARD_PORT=3000
+NEXT_PUBLIC_API_URL=http://${HOST_IP}:${GATEWAY_PORT}
+NEXT_PUBLIC_WS_URL=ws://${HOST_IP}:${GATEWAY_PORT}/ws
+NEXT_PUBLIC_DASHBOARD_PORT=${DASHBOARD_PORT}
 NEXT_PUBLIC_AGENT_REFRESH_INTERVAL=30000
 NEXT_PUBLIC_PROCESS_REFRESH_INTERVAL=10000
 NEXT_PUBLIC_ANOMALY_REFRESH_INTERVAL=5000
 NEXT_PUBLIC_METRICS_REFRESH_INTERVAL=15000
 EOF
     echo "  ✓ Dashboard configured: ./dashboard/.env.local"
-    echo "  📍 API Server: http://${HOST_IP}:8080"
-    echo "  📍 WebSocket: ws://${HOST_IP}:8080/ws"
-    echo "  📍 Dashboard: http://${HOST_IP}:3000"
+    echo "  📍 API Server: http://${HOST_IP}:${GATEWAY_PORT}"
+    echo "  📍 WebSocket: ws://${HOST_IP}:${GATEWAY_PORT}/ws"
+    echo "  📍 Dashboard: http://${HOST_IP}:${DASHBOARD_PORT}"
   else
     echo "  ⚠️  Dashboard directory not found, skipping .env.local generation"
   fi
@@ -186,16 +270,17 @@ do_install() {
 
   echo "✓ Binary found"
 
-  # Create directories (CRITICAL: must create /opt/netsentinel BEFORE copying binary)
+  # Create directories (CRITICAL: must create $INSTALL_DIR BEFORE copying binary)
   echo ""
   echo "📁 Creating directories..."
-  sudo mkdir -p /opt/netsentinel
+  sudo mkdir -p "$INSTALL_DIR"
   sudo mkdir -p /var/log/netsentinel
-  sudo mkdir -p /etc/netsentinel
-  sudo chmod 755 /var/log/netsentinel /opt/netsentinel
+  sudo mkdir -p "$CONFIG_DIR"
+  sudo chmod 755 /var/log/netsentinel "$INSTALL_DIR"
   echo "✓ Directories created"
 
-  # Copy files (CRITICAL: copy to /opt/netsentinel/agent exactly as systemd expects)
+  # Copy files. AGENT_DEST is the same variable the unit's ExecStart is built
+  # from, so the install target and the service can never disagree.
   echo ""
   echo "📦 Installing agent binary..."
   if [ ! -f "$AGENT_BIN" ]; then
@@ -205,29 +290,65 @@ do_install() {
     return 1
   fi
 
-  sudo cp "$AGENT_BIN" /opt/netsentinel/agent
-  sudo chmod +x /opt/netsentinel/agent
-  echo "✓ Binary installed to /opt/netsentinel/agent"
+  sudo cp "$AGENT_BIN" "$AGENT_DEST"
+  sudo chmod 755 "$AGENT_DEST"
+  echo "✓ Binary installed to $AGENT_DEST"
 
   echo "📋 Installing license..."
-  sudo cp "$LICENSE_FILE" /opt/netsentinel/LICENSE.json
-  sudo chmod 644 /opt/netsentinel/LICENSE.json
+  sudo cp "$LICENSE_FILE" "$INSTALL_DIR/LICENSE.json"
+  sudo chmod 644 "$INSTALL_DIR/LICENSE.json"
   echo "✓ License installed"
 
-  # Create systemd service (CRITICAL: include -license flag and security hardening)
+  # Fail loudly here rather than letting systemd report a bare 203/EXEC, which
+  # says nothing about which of the path, the bit or the format was wrong.
+  if [ ! -x "$AGENT_DEST" ]; then
+    echo "❌ $AGENT_DEST is not executable after install"
+    return 1
+  fi
+  if ! sudo "$AGENT_DEST" -version > /dev/null 2>&1; then
+    echo "❌ $AGENT_DEST will not execute on this host"
+    echo "   Architecture mismatch? Detected: $ARCH"
+    file "$AGENT_DEST" 2>/dev/null || true
+    return 1
+  fi
+  echo "✓ Binary verified executable"
+
+  # Environment file, loaded by the unit below.
+  echo ""
+  echo "🔧 Writing environment file..."
+  local HOST_IP
+  HOST_IP=$(get_host_ip)
+  [ -z "$HOST_IP" ] && HOST_IP="127.0.0.1"
+  write_env_file "$HOST_IP"
+
+  # Create systemd service. ExecStart is interpolated from AGENT_DEST, so the
+  # heredoc is deliberately unquoted.
   echo ""
   echo "🔧 Setting up systemd service..."
-  sudo tee /etc/systemd/system/netsentinel.service > /dev/null << 'SVCEOF'
+  sudo tee /etc/systemd/system/${SERVICE_NAME}.service > /dev/null << SVCEOF
 [Unit]
 Description=NetSentinel Security Agent
-After=network.target
+Documentation=https://docs.netsentinel.io
+# network-online.target needs both Wants and After to actually be waited on.
 Wants=network-online.target
+After=network.target network-online.target
+# Give up after 5 restarts in 5 minutes so a misconfigured agent surfaces as
+# failed instead of restarting forever. Both keys belong in [Unit]; systemd
+# silently ignores them under [Service].
+StartLimitIntervalSec=300
+StartLimitBurst=5
 
 [Service]
 Type=simple
-ExecStart=/opt/netsentinel/agent -license /opt/netsentinel/LICENSE.json
-Restart=on-failure
-RestartSec=30s
+ExecStart=$AGENT_DEST -license $INSTALL_DIR/LICENSE.json -config $CONFIG_DIR/agent.yaml
+# A security agent going quiet is itself a risk, so restart on clean exits too,
+# not just failures. StartLimit below still stops a crash loop from spinning.
+Restart=always
+RestartSec=10s
+
+# The dash makes the file optional: a missing env file must not turn into a
+# 203/EXEC-style startup failure.
+EnvironmentFile=-$ENV_FILE
 
 # Logging
 StandardOutput=journal
@@ -248,7 +369,16 @@ ProtectKernelModules=true
 ProtectControlGroups=true
 RestrictRealtime=true
 RestrictNamespaces=true
+RestrictSUIDSGID=true
 LockPersonality=true
+MemoryDenyWriteExecute=true
+# The collector only reads /proc and talks to the gateway over TCP; it opens no
+# netlink sockets, so restricting to these families is safe.
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6
+
+# ProtectSystem=strict makes /var read-only. Logs go to journald, but this keeps
+# the directory writable for anything that expects a file there.
+ReadWritePaths=/var/log/netsentinel
 
 # Capabilities
 CapabilityBoundingSet=CAP_SYS_PTRACE CAP_SYS_ADMIN CAP_NET_ADMIN
@@ -256,7 +386,6 @@ AmbientCapabilities=CAP_SYS_PTRACE CAP_SYS_ADMIN CAP_NET_ADMIN
 
 # Resource Limits
 MemoryMax=200M
-MemoryLimit=200M
 CPUQuota=80%
 
 [Install]
@@ -264,7 +393,7 @@ WantedBy=multi-user.target
 SVCEOF
 
   sudo systemctl daemon-reload
-  sudo systemctl enable netsentinel
+  sudo systemctl enable $SERVICE_NAME
   echo "✓ Service installed with security hardening"
 
   # Open firewall ports (Bug #5 fix)
@@ -485,9 +614,8 @@ do_dashboard() {
   # Detect API URL and configuration
   API_HOST=$(get_host_ip)
   [ -z "$API_HOST" ] && API_HOST="localhost"
-  API_URL="http://${API_HOST}:8080"
-  WS_URL="ws://${API_HOST}:8080/ws"
-  DASHBOARD_PORT=3000
+  API_URL="http://${API_HOST}:${GATEWAY_PORT}"
+  WS_URL="ws://${API_HOST}:${GATEWAY_PORT}/ws"
 
   echo "📍 Detected Configuration:"
   echo "   API Server: $API_URL"
@@ -1036,10 +1164,10 @@ do_reinstall() {
     sudo systemctl stop $SERVICE_NAME 2>/dev/null || true
     
     echo "Backing up config..."
-    sudo cp /etc/netsentinel/config.json /etc/netsentinel/config.json.bak 2>/dev/null || true
-    
+    sudo cp "$CONFIG_DIR/agent.yaml" "$CONFIG_DIR/agent.yaml.bak" 2>/dev/null || true
+
     echo "Cleaning old files..."
-    sudo rm -f /opt/netsentinel/agent 2>/dev/null || true
+    sudo rm -f "$AGENT_DEST" 2>/dev/null || true
     
     echo "Running fresh install..."
     do_install
