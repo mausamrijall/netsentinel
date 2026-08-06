@@ -4,16 +4,16 @@ import (
 	"encoding/json"
 	"flag"
 	"fmt"
-	"io"
 	"net"
 	"os"
 	"os/exec"
-	"path/filepath"
 	"regexp"
 	"sort"
 	"strconv"
 	"strings"
 	"time"
+
+	"netsentinel/internal/report"
 )
 
 const (
@@ -342,13 +342,22 @@ func cmdAudit() {
 	auditData := fetchAuditData(*hostID)
 
 	if *genPDF {
-		generatePDFReport(auditData, *output)
+		fail(generatePDFReport(auditData, *output))
 	}
 	if *genJSON {
-		generateJSONReport(auditData, *output)
+		fail(generateJSONReport(auditData, *output))
 	}
 	if *genCSV {
-		generateCSVReport(auditData, *output)
+		fail(generateCSVReport(auditData, *output))
+	}
+}
+
+// fail reports a failed report write. Without it these errors were discarded
+// and the CLI printed a success line for a file it never wrote.
+func fail(err error) {
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "error: %v\n", err)
+		os.Exit(1)
 	}
 }
 
@@ -375,37 +384,51 @@ func fetchAuditData(hostID string) AuditData {
 	}
 }
 
-func generatePDFReport(data AuditData, output string) {
+func generatePDFReport(data AuditData, output string) error {
 	if output == "" {
 		output = fmt.Sprintf("netsentinel-audit-%s-%d.pdf", data.HostID, time.Now().Unix())
 	}
 
-	fmt.Printf("Generating PDF report: %s\n", output)
-	fmt.Printf("  Host: %s\n", data.Hostname)
-	fmt.Printf("  Timestamp: %s\n", data.Timestamp.Format("2006-01-02 15:04:05"))
-	fmt.Printf("  Sockets: %d\n", data.TotalSockets)
-	fmt.Printf("  Processes: %d\n", data.TotalProcesses)
-	fmt.Printf("  Anomalies: %d\n", data.AnomaliesCount)
-	fmt.Printf("  Risk Score: %.1f/10.0\n", data.RiskScore)
+	r := &report.AuditReport{
+		HostID:     data.HostID,
+		Hostname:   data.Hostname,
+		ReportDate: data.Timestamp,
+		ExecSummary: fmt.Sprintf(
+			"%d sockets and %d processes observed on %s, with %d anomalies outstanding.",
+			data.TotalSockets, data.TotalProcesses, data.Hostname, data.AnomaliesCount),
+		RiskScore:      data.RiskScore,
+		TotalSockets:   data.TotalSockets,
+		TotalProcesses: data.TotalProcesses,
+		FindingsCount:  data.AnomaliesCount,
+	}
+
+	if err := r.GeneratePDF(output); err != nil {
+		return fmt.Errorf("generate pdf: %w", err)
+	}
+
 	fmt.Printf("✓ PDF report saved: %s\n", output)
+	return nil
 }
 
-func generateJSONReport(data AuditData, output string) {
+func generateJSONReport(data AuditData, output string) error {
 	if output == "" {
 		output = fmt.Sprintf("netsentinel-audit-%s-%d.json", data.HostID, time.Now().Unix())
 	}
 
-	jsonData, _ := json.MarshalIndent(data, "", "  ")
-
-	if output != "" {
-		_ = os.WriteFile(output, jsonData, 0644)
-		fmt.Printf("✓ JSON report saved: %s\n", output)
-	} else {
-		fmt.Println(string(jsonData))
+	jsonData, err := json.MarshalIndent(data, "", "  ")
+	if err != nil {
+		return fmt.Errorf("marshal json: %w", err)
 	}
+
+	if err := os.WriteFile(output, jsonData, 0644); err != nil {
+		return fmt.Errorf("write json: %w", err)
+	}
+
+	fmt.Printf("✓ JSON report saved: %s\n", output)
+	return nil
 }
 
-func generateCSVReport(data AuditData, output string) {
+func generateCSVReport(data AuditData, output string) error {
 	if output == "" {
 		output = fmt.Sprintf("netsentinel-snapshot-%s-%d.csv", data.HostID, time.Now().Unix())
 	}
@@ -413,12 +436,12 @@ func generateCSVReport(data AuditData, output string) {
 	csv := fmt.Sprintf("Host,Timestamp,Sockets,Processes,Anomalies,RiskScore\n%s,%s,%d,%d,%d,%.1f\n",
 		data.Hostname, data.Timestamp.Format("2006-01-02 15:04:05"), data.TotalSockets, data.TotalProcesses, data.AnomaliesCount, data.RiskScore)
 
-	if output != "" {
-		_ = os.WriteFile(output, []byte(csv), 0644)
-		fmt.Printf("✓ CSV report saved: %s\n", output)
-	} else {
-		fmt.Println(csv)
+	if err := os.WriteFile(output, []byte(csv), 0644); err != nil {
+		return fmt.Errorf("write csv: %w", err)
 	}
+
+	fmt.Printf("✓ CSV report saved: %s\n", output)
+	return nil
 }
 
 // ============================================================
@@ -449,11 +472,11 @@ func cmdExport() {
 
 	switch *format {
 	case "csv":
-		generateCSVReport(data, *output)
+		fail(generateCSVReport(data, *output))
 	case "json":
-		generateJSONReport(data, *output)
+		fail(generateJSONReport(data, *output))
 	case "pdf":
-		generatePDFReport(data, *output)
+		fail(generatePDFReport(data, *output))
 	default:
 		fmt.Printf("Unknown format: %s\n", *format)
 	}

@@ -158,7 +158,7 @@ func createLicense() {
 		os.Exit(1)
 	}
 
-	fmt.Printf("\nLicense created: %s\n\n")
+	fmt.Printf("\nLicense created: %s\n\n", *output)
 	license.DisplayLicense(lic)
 }
 
@@ -200,7 +200,7 @@ func verifyLicense() {
 		os.Exit(1)
 	}
 
-	fmt.Println("Verification PASSED\n")
+	fmt.Println("Verification PASSED")
 	license.DisplayLicense(lic)
 }
 
