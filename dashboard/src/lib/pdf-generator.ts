@@ -1,7 +1,6 @@
 // PDF Generation Utility for NetSentinel Reports (Bug 1.3 fix: actual implementation)
 
 import jsPDF from 'jspdf'
-import html2canvas from 'html2canvas'
 
 interface PDFOptions {
   title?: string
@@ -42,7 +41,7 @@ export async function generatePDF(data: ReportData, options: PDFOptions = {}) {
       title,
       subject,
       author,
-      keywords: ['security', 'audit', 'report'],
+      keywords: 'security, audit, report',
     })
 
     const pageHeight = pdf.internal.pageSize.getHeight()
