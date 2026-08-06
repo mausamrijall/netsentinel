@@ -35,11 +35,11 @@ func main() {
 
 	// Display version if requested
 	if *version {
-		logger.Printf("NetSentinel Agent v%s (built %s)", Version, BuildTime)
+		logger.Printf("NetSentinel Agent %s (built %s)", Version, BuildTime)
 		os.Exit(0)
 	}
 
-	logger.Printf("Starting NetSentinel Agent v%s", Version)
+	logger.Printf("Starting NetSentinel Agent %s", Version)
 	logger.Printf("Build Time: %s", BuildTime)
 
 	// ============================================================================
