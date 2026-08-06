@@ -4,16 +4,20 @@ import { NodeOverview } from '@/components/NodeOverview'
 import { ProcessTopology } from '@/components/ProcessTopology'
 import { AnomalyTimeline } from '@/components/AnomalyTimeline'
 import { AlertCenter } from '@/components/AlertCenter'
+import { ExportReportButton } from '@/components/ExportReportButton'
 
 export default function Dashboard() {
   return (
     <div className="space-y-6">
       {/* Header */}
-      <div>
-        <h1 className="text-3xl font-bold text-gray-900">Security Monitoring Dashboard</h1>
-        <p className="text-gray-600 mt-1">
-          Real-time visibility into your infrastructure security posture
-        </p>
+      <div className="flex items-start justify-between gap-4">
+        <div>
+          <h1 className="text-3xl font-bold text-gray-900">Security Monitoring Dashboard</h1>
+          <p className="text-gray-600 mt-1">
+            Real-time visibility into your infrastructure security posture
+          </p>
+        </div>
+        <ExportReportButton />
       </div>
 
       {/* Overview Cards */}

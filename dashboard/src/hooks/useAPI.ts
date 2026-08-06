@@ -1,84 +1,88 @@
-import { useState, useCallback } from 'react'
-import { APIResponse } from '../types'
+import { useState, useEffect, useCallback } from 'react'
 
-interface UseAPIOptions {
-  token?: string
+interface APIOptions {
+  interval?: number
+  autoFetch?: boolean
+  timeout?: number
 }
 
-export function useAPI(options: UseAPIOptions = {}) {
+interface APIResponse<T> {
+  data: T | null
+  loading: boolean
+  error: Error | null
+  refetch: () => Promise<void>
+  lastFetched: Date | null
+}
+
+export function useAPI<T>(
+  endpoint: string,
+  options: APIOptions = {}
+): APIResponse<T> {
+  const {
+    interval = 30000, // Default: 30 seconds
+    autoFetch = true,
+    timeout = 10000, // Default: 10 seconds
+  } = options
+
+  const [data, setData] = useState<T | null>(null)
   const [loading, setLoading] = useState(false)
-  const [error, setError] = useState<string | null>(null)
+  const [error, setError] = useState<Error | null>(null)
+  const [lastFetched, setLastFetched] = useState<Date | null>(null)
 
-  const baseURL = process.env.NEXT_PUBLIC_API_URL || 'http://localhost:8080/api/v1'
-  const token = options.token || typeof window !== 'undefined' ? localStorage.getItem('auth_token') : null
+  const apiUrl = process.env.NEXT_PUBLIC_API_URL || 'http://localhost:8080'
+  const apiKey = process.env.NEXT_PUBLIC_API_KEY
 
-  const request = useCallback(
-    async <T,>(
-      method: 'GET' | 'POST' | 'PUT' | 'DELETE',
-      path: string,
-      data?: unknown
-    ): Promise<T | null> => {
-      try {
-        setLoading(true)
-        setError(null)
+  const fetchData = useCallback(async () => {
+    setLoading(true)
+    setError(null)
 
-        const headers: HeadersInit = {
-          'Content-Type': 'application/json',
-        }
+    try {
+      const controller = new AbortController()
+      const timeoutId = setTimeout(() => controller.abort(), timeout)
 
-        if (token) {
-          headers['Authorization'] = `Bearer ${token}`
-        }
-
-        const url = `${baseURL}${path.startsWith('/') ? '' : '/'}${path}`
-        const response = await fetch(url, {
-          method,
-          headers,
-          body: data ? JSON.stringify(data) : undefined,
-        })
-
-        if (!response.ok) {
-          const errorData = await response.json().catch(() => ({ error: 'Unknown error' }))
-          throw new Error(errorData.error || `HTTP ${response.status}`)
-        }
-
-        const result: APIResponse<T> = await response.json()
-
-        if (!result.success) {
-          throw new Error(result.error || 'Unknown error')
-        }
-
-        return result.data || null
-      } catch (err) {
-        const message = err instanceof Error ? err.message : 'Unknown error'
-        setError(message)
-        return null
-      } finally {
-        setLoading(false)
+      const headers: HeadersInit = {
+        'Content-Type': 'application/json',
       }
-    },
-    [baseURL, token]
-  )
 
-  const get = useCallback(
-    async <T,>(path: string) => request<T>('GET', path),
-    [request]
-  )
+      if (apiKey) {
+        headers['Authorization'] = `Bearer ${apiKey}`
+      }
 
-  const post = useCallback(
-    async <T,>(path: string, data?: unknown) => request<T>('POST', path, data),
-    [request]
-  )
+      const response = await fetch(`${apiUrl}${endpoint}`, {
+        method: 'GET',
+        headers,
+        signal: controller.signal,
+      })
 
-  const put = useCallback(
-    async <T,>(path: string, data?: unknown) => request<T>('PUT', path, data),
-    [request]
-  )
+      clearTimeout(timeoutId)
 
-  const del = useCallback(
-    async <T,>(path: string) => request<T>('DELETE', path),
-    [request]
-  )
+      if (!response.ok) {
+        throw new Error(`API Error: ${response.status} ${response.statusText}`)
+      }
 
-  return { get, post, put, del, loading, error }
+      const result = await response.json()
+      setData(result)
+      setLastFetched(new Date())
+    } catch (err) {
+      const error = err instanceof Error ? err : new Error('Unknown error')
+      setError(error)
+      console.error(`API fetch failed for ${endpoint}:`, error)
+    } finally {
+      setLoading(false)
+    }
+  }, [endpoint, apiUrl, apiKey, timeout])
+
+  useEffect(() => {
+    if (!autoFetch) return
+
+    // Fetch immediately
+    fetchData()
+
+    // Set up interval
+    const intervalId = setInterval(fetchData, interval)
+
+    return () => clearInterval(intervalId)
+  }, [fetchData, interval, autoFetch])
+
+  return { data, loading, error, refetch: fetchData, lastFetched }
 }
