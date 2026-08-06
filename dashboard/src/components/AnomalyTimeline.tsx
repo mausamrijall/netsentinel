@@ -1,141 +1,126 @@
 'use client'
 
-import { useEffect, useState, useMemo } from 'react'
 import { useAPI } from '@/hooks/useAPI'
-import { Anomaly } from '@/types'
-import {
-  LineChart,
-  Line,
-  XAxis,
-  YAxis,
-  CartesianGrid,
-  Tooltip,
-  Legend,
-  ResponsiveContainer,
-} from 'recharts'
+import { useState } from 'react'
 
-interface TimeSeriesData {
-  timestamp: string
-  unmapped_port: number
-  wildcard_binding: number
-  unknown_process: number
-  high_risk_port: number
-  other: number
+// Mirrors AnomalyResponse in internal/telemetry/gateway.go. The detector emits
+// lowercase severities ("critical", "high", ...) but the dead-man's switch uses
+// "CRITICAL", so every comparison here normalizes case rather than trusting it.
+interface Anomaly {
+  id: number
+  host_id: string
+  type: string
+  severity: string
+  confidence: number
+  port: number
+  process_name: string
+  process_user: string
+  first_seen: string
+  occurrence_count: number
+  resolved: boolean
 }
 
+const SEVERITY_STYLES: Record<string, string> = {
+  critical: 'bg-red-100 text-red-800 border-red-300',
+  high: 'bg-orange-100 text-orange-800 border-orange-300',
+  medium: 'bg-yellow-100 text-yellow-800 border-yellow-300',
+  low: 'bg-blue-100 text-blue-800 border-blue-300',
+}
+
+const FILTERS = ['all', 'critical', 'high', 'medium', 'low', 'unresolved']
+
 export function AnomalyTimeline() {
-  const { get } = useAPI()
-  const [anomalies, setAnomalies] = useState<Anomaly[]>([])
-  const [loading, setLoading] = useState(true)
+  const anomalyInterval = parseInt(process.env.NEXT_PUBLIC_ANOMALY_REFRESH_INTERVAL || '5000')
+  const { data: anomalies, loading, error } = useAPI<Anomaly[]>('/api/v1/anomalies', {
+    interval: anomalyInterval,
+  })
 
-  useEffect(() => {
-    const fetchData = async () => {
-      try {
-        const data = await get<Anomaly[]>('/anomalies?limit=1000')
-        if (data) {
-          setAnomalies(data)
-        }
-      } catch (error) {
-        console.error('Failed to fetch anomalies:', error)
-      } finally {
-        setLoading(false)
-      }
-    }
+  const [filter, setFilter] = useState<string>('all')
 
-    fetchData()
-    const interval = setInterval(fetchData, 60000) // Refresh every 60 seconds
+  const getSeverityColor = (severity: string) =>
+    SEVERITY_STYLES[severity?.toLowerCase()] ?? 'bg-gray-100 text-gray-800 border-gray-300'
 
-    return () => clearInterval(interval)
-  }, [get])
-
-  const chartData = useMemo(() => {
-    const buckets = new Map<string, Record<string, number>>()
-    const now = Date.now()
-    const last24h = now - 24 * 60 * 60 * 1000
-
-    // Initialize buckets for last 24 hours
-    for (let i = 0; i < 24; i++) {
-      const time = new Date(now - i * 60 * 60 * 1000)
-      time.setMinutes(0, 0, 0)
-      const key = time.toISOString().slice(0, 13) + ':00'
-      buckets.set(key, {
-        timestamp: key,
-        unmapped_port: 0,
-        wildcard_binding: 0,
-        unknown_process: 0,
-        high_risk_port: 0,
-        other: 0,
-      })
-    }
-
-    // Aggregate anomalies by hour
-    anomalies.forEach((a) => {
-      const time = new Date(a.first_seen)
-      if (time.getTime() > last24h) {
-        time.setMinutes(0, 0, 0)
-        const key = time.toISOString().slice(0, 13) + ':00'
-
-        if (buckets.has(key)) {
-          const bucket = buckets.get(key)!
-          const type = a.type as keyof TimeSeriesData
-          if (type in bucket && type !== 'timestamp') {
-            bucket[type]++
-          } else {
-            bucket.other++
-          }
-        }
-      }
-    })
-
-    return Array.from(buckets.values()).sort((a, b) =>
-      a.timestamp.localeCompare(b.timestamp)
-    )
-  }, [anomalies])
-
-  if (loading) {
-    return <div className="bg-white rounded-lg shadow p-6 h-96 animate-pulse" />
-  }
+  const filtered = anomalies?.filter((a) => {
+    if (filter === 'all') return true
+    if (filter === 'unresolved') return !a.resolved
+    return a.severity?.toLowerCase() === filter
+  })
 
   return (
-    <div className="bg-white rounded-lg shadow p-6">
-      <h2 className="text-xl font-bold text-gray-900 mb-4">Anomaly Timeline (24H)</h2>
-      <ResponsiveContainer width="100%" height={350}>
-        <LineChart data={chartData}>
-          <CartesianGrid strokeDasharray="3 3" />
-          <XAxis dataKey="timestamp" angle={-45} textAnchor="end" height={100} />
-          <YAxis />
-          <Tooltip />
-          <Legend />
-          <Line
-            type="monotone"
-            dataKey="unmapped_port"
-            stroke="#FF9800"
-            name="Unmapped Ports"
-            dot={false}
-          />
-          <Line
-            type="monotone"
-            dataKey="wildcard_binding"
-            stroke="#F44336"
-            name="Wildcard Bindings"
-            dot={false}
-          />
-          <Line
-            type="monotone"
-            dataKey="unknown_process"
-            stroke="#2196F3"
-            name="Unknown Processes"
-            dot={false}
-          />
-          <Line
-            type="monotone"
-            dataKey="high_risk_port"
-            stroke="#9C27B0"
-            name="High Risk Ports"
-            dot={false}
-          />
-        </LineChart>
-      </ResponsiveContainer>
+    <div className="p-6 bg-white rounded-lg shadow">
+      <h2 className="text-xl font-bold mb-4">Anomalies Detected</h2>
+
+      {/* Filter Buttons */}
+      <div className="mb-4 flex gap-2 flex-wrap">
+        {FILTERS.map((f) => (
+          <button
+            key={f}
+            onClick={() => setFilter(f)}
+            className={`px-3 py-1 rounded-full text-sm font-semibold transition ${
+              filter === f
+                ? 'bg-blue-500 text-white'
+                : 'bg-gray-200 text-gray-700 hover:bg-gray-300'
+            }`}
+          >
+            {f.toUpperCase()}
+          </button>
+        ))}
+      </div>
+
+      {loading && <p className="text-gray-500">Loading anomalies...</p>}
+      {error && <p className="text-red-500">Error: {error.message}</p>}
+
+      {!loading && !error && filtered && filtered.length === 0 && (
+        <p className="text-gray-500">No anomalies detected</p>
+      )}
+
+      {!loading && !error && filtered && filtered.length > 0 && (
+        <div className="space-y-3 max-h-96 overflow-y-auto">
+          {filtered.map((anomaly) => (
+            <div key={anomaly.id} className={`p-4 rounded-lg border-l-4 ${getSeverityColor(anomaly.severity)}`}>
+              <div className="flex items-start justify-between">
+                <div>
+                  <div className="font-semibold">{anomaly.type}</div>
+
+                  {anomaly.process_name && (
+                    <div className="text-xs mt-2 opacity-75">
+                      Process: {anomaly.process_name}
+                      {anomaly.process_user && ` - User: ${anomaly.process_user}`}
+                    </div>
+                  )}
+
+                  {/* Port is an int, not optional: 0 means the anomaly is not port-scoped. */}
+                  {anomaly.port > 0 && (
+                    <div className="text-xs mt-1 opacity-75">
+                      Port: {anomaly.port}
+                    </div>
+                  )}
+
+                  <div className="text-xs mt-1 opacity-75">
+                    Host: {anomaly.host_id}
+                    {anomaly.occurrence_count > 1 && ` - Seen ${anomaly.occurrence_count}x`}
+                  </div>
+
+                  <div className="text-xs mt-2 opacity-60">
+                    {new Date(anomaly.first_seen).toLocaleString()}
+                    {anomaly.confidence > 0 &&
+                      ` - ${Math.round(anomaly.confidence * 100)}% confidence`}
+                  </div>
+                </div>
+
+                <div className="ml-4 text-xs">
+                  <span className={`px-2 py-1 rounded font-semibold ${getSeverityColor(anomaly.severity)}`}>
+                    {anomaly.severity?.toUpperCase()}
+                  </span>
+                  {anomaly.resolved && (
+                    <div className="mt-2 text-green-600 font-semibold">✓ RESOLVED</div>
+                  )}
+                </div>
+              </div>
+            </div>
+          ))}
+        </div>
+      )}
     </div>
   )
 }
