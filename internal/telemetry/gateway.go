@@ -64,12 +64,40 @@ type ErrorResponse struct {
 
 // API response types
 type HostInfo struct {
-	AgentID      string    `json:"agent_id"`
-	Hostname     string    `json:"hostname"`
-	Status       string    `json:"status"`
-	LastSeen     time.Time `json:"last_seen"`
-	SocketsCount int       `json:"sockets_count"`
-	ProcessCount int       `json:"process_count"`
+	AgentID        string    `json:"agent_id"`
+	Hostname       string    `json:"hostname"`
+	Status         string    `json:"status"`
+	LastSeen       time.Time `json:"last_seen"`
+	SocketsCount   int       `json:"sockets_count"`
+	ProcessCount   int       `json:"process_count"`
+	AnomaliesCount int       `json:"anomalies_count"`
+}
+
+type SnapshotResponse struct {
+	ID             uint      `json:"id"`
+	HostID         string    `json:"host_id"`
+	SequenceNo     int64     `json:"sequence_no"`
+	Timestamp      time.Time `json:"timestamp"`
+	SnapshotHash   string    `json:"snapshot_hash"`
+	SocketsCount   int       `json:"sockets_count"`
+	ProcessesCount int       `json:"processes_count"`
+	CreatedAt      time.Time `json:"created_at"`
+}
+
+// The snapshot endpoints used to write db.SnapshotRecord straight to the wire.
+// That struct has no json tags, so it serialized as PascalCase and also exposed
+// the joined AgentNode (including its APIKey).
+func newSnapshotResponse(r db.SnapshotRecord) SnapshotResponse {
+	return SnapshotResponse{
+		ID:             r.ID,
+		HostID:         r.HostID,
+		SequenceNo:     r.SequenceNo,
+		Timestamp:      r.Timestamp,
+		SnapshotHash:   r.SnapshotHash,
+		SocketsCount:   r.SocketsCount,
+		ProcessesCount: r.ProcessesCount,
+		CreatedAt:      r.CreatedAt,
+	}
 }
 
 type AnomalyResponse struct {
@@ -234,12 +262,13 @@ func (hs *HTTPServer) handleGetNodes(w http.ResponseWriter, r *http.Request) {
 		}
 
 		hosts = append(hosts, HostInfo{
-			AgentID:      agent.AgentID,
-			Hostname:     agent.Hostname,
-			Status:       agent.Status,
-			LastSeen:     agent.LastSeen,
-			SocketsCount: sockCount,
-			ProcessCount: procCount,
+			AgentID:        agent.AgentID,
+			Hostname:       agent.Hostname,
+			Status:         agent.Status,
+			LastSeen:       agent.LastSeen,
+			SocketsCount:   sockCount,
+			ProcessCount:   procCount,
+			AnomaliesCount: hs.unresolvedAnomalyCount(agent.AgentID),
 		})
 	}
 
@@ -268,15 +297,26 @@ func (hs *HTTPServer) handleGetNode(w http.ResponseWriter, r *http.Request) {
 	}
 
 	host := HostInfo{
-		AgentID:      agent.AgentID,
-		Hostname:     agent.Hostname,
-		Status:       agent.Status,
-		LastSeen:     agent.LastSeen,
-		SocketsCount: sockCount,
-		ProcessCount: procCount,
+		AgentID:        agent.AgentID,
+		Hostname:       agent.Hostname,
+		Status:         agent.Status,
+		LastSeen:       agent.LastSeen,
+		SocketsCount:   sockCount,
+		ProcessCount:   procCount,
+		AnomaliesCount: hs.unresolvedAnomalyCount(agent.AgentID),
 	}
 
 	hs.writeSuccess(w, host)
+}
+
+func (hs *HTTPServer) unresolvedAnomalyCount(hostID string) int {
+	var count int64
+	if err := hs.repo.DB().Model(&db.AnomalyRecord{}).
+		Where("host_id = ? AND resolved = ?", hostID, false).
+		Count(&count).Error; err != nil {
+		return 0
+	}
+	return int(count)
 }
 
 func (hs *HTTPServer) handleGetSnapshots(w http.ResponseWriter, r *http.Request) {
@@ -292,7 +332,12 @@ func (hs *HTTPServer) handleGetSnapshots(w http.ResponseWriter, r *http.Request)
 		return
 	}
 
-	hs.writeSuccess(w, snapshots)
+	responses := make([]SnapshotResponse, 0, len(snapshots))
+	for _, s := range snapshots {
+		responses = append(responses, newSnapshotResponse(s))
+	}
+
+	hs.writeSuccess(w, responses)
 }
 
 func (hs *HTTPServer) handleGetSnapshot(w http.ResponseWriter, r *http.Request) {
@@ -310,7 +355,7 @@ func (hs *HTTPServer) handleGetSnapshot(w http.ResponseWriter, r *http.Request) 
 		return
 	}
 
-	hs.writeSuccess(w, snapshot)
+	hs.writeSuccess(w, newSnapshotResponse(snapshot))
 }
 
 func (hs *HTTPServer) handleGetAnomalies(w http.ResponseWriter, r *http.Request) {
