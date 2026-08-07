@@ -18,6 +18,7 @@ type Config struct {
 	Dashboard   DashboardConfig   `yaml:"dashboard"`
 	TPM         TPMConfig         `yaml:"tpm"`
 	eBPF        EBPFConfig        `yaml:"ebpf"`
+	Telemetry   TelemetryConfig   `yaml:"telemetry"`
 }
 
 type AgentConfig struct {
@@ -64,6 +65,13 @@ type EBPFConfig struct {
 	FallbackEnabled bool   `yaml:"fallback_enabled"`
 }
 
+type TelemetryConfig struct {
+	ServerURL string        `yaml:"server_url"`
+	APIKey    string        `yaml:"api_key"`
+	Timeout   time.Duration `yaml:"timeout"`
+	Enabled   bool          `yaml:"enabled"`
+}
+
 // Defaults returns a Config populated with the same values start.sh writes.
 func Defaults() *Config {
 	return &Config{
@@ -91,6 +99,12 @@ func Defaults() *Config {
 			ProbesPath:      "/etc/netsentinel/probes/",
 			AllowlistPath:   "/etc/netsentinel/allowlist.json",
 			FallbackEnabled: true,
+		},
+		Telemetry: TelemetryConfig{
+			ServerURL: "http://localhost:8080",
+			APIKey:    "",
+			Timeout:   10 * time.Second,
+			Enabled:   false,
 		},
 	}
 }

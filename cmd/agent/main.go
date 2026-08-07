@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"encoding/json"
 	"flag"
 	"log"
@@ -10,8 +11,10 @@ import (
 	"syscall"
 	"time"
 
+	"netsentinel/internal/collector"
 	"netsentinel/internal/config"
 	"netsentinel/internal/license"
+	"netsentinel/internal/telemetry"
 	"netsentinel/pkg/ebpf"
 	"netsentinel/pkg/formal"
 	"netsentinel/pkg/tpm"
@@ -188,6 +191,27 @@ func main() {
 	logger.Println("━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━")
 
 	// ============================================================================
+	// STEP 7: COLLECTOR + REPORTER SETUP
+	// ============================================================================
+	hostname, _ := os.Hostname()
+	if cfg.Agent.Hostname != "" && cfg.Agent.Hostname != "auto" {
+		hostname = cfg.Agent.Hostname
+	}
+
+	socketCollector := collector.NewSocketCollector()
+	processCollector := collector.NewProcessCollector()
+	deltaTracker := collector.NewDeltaTracker()
+
+	var reporter *collector.Reporter
+	if cfg.Telemetry.Enabled {
+		agentClient := telemetry.NewAgentClient(cfg.Telemetry.ServerURL, cfg.Telemetry.APIKey, cfg.Telemetry.Timeout)
+		reporter = collector.NewReporter(agentClient, cfg.Agent.Interval)
+		logger.Printf("  ✅ Telemetry reporter → %s", cfg.Telemetry.ServerURL)
+	} else {
+		logger.Println("  ℹ️  Telemetry disabled (set telemetry.enabled: true in agent.yaml to send to server)")
+	}
+
+	// ============================================================================
 	// STEP 7: SIGNAL HANDLING & MONITORING LOOP
 	// ============================================================================
 	// Setup signal channel for graceful shutdown
@@ -209,12 +233,37 @@ func main() {
 	for {
 		select {
 		case <-ticker.C:
-			logger.Println("[CYCLE] Collection cycle completed")
-			if detector != nil {
-				stats := detector.GetStats()
-				logger.Printf("[CYCLE] eBPF stats — anomalies: %d, processes denied: %d, connections denied: %d",
-					stats["anomalies_detected"], stats["processes_denied"], stats["connections_denied"])
+			ctx, cancel := context.WithTimeout(context.Background(), cfg.Agent.Interval/2)
+
+			tcpSockets, _ := socketCollector.CollectTCP(ctx)
+			udpSockets, _ := socketCollector.CollectUDP(ctx)
+			tcp6Sockets, _ := socketCollector.CollectTCP6(ctx)
+			udp6Sockets, _ := socketCollector.CollectUDP6(ctx)
+			allSockets := append(append(append(tcpSockets, udpSockets...), tcp6Sockets...), udp6Sockets...)
+
+			procs, _, _ := processCollector.CollectAllProcesses(ctx)
+			procMap := make(map[uint32]collector.ProcessInfo, len(procs))
+			for i := range procs {
+				procMap[procs[i].PID] = procs[i]
 			}
+
+			snap := &collector.SocketSnapshot{
+				HostID:    hostname,
+				Timestamp: time.Now().UnixNano(),
+				Sockets:   allSockets,
+				Processes: procMap,
+			}
+			deltaTracker.TrackSnapshot(snap)
+			snap.Hash = deltaTracker.GetLastHash()
+
+			logger.Printf("[CYCLE] sockets=%d processes=%d hash=%s", len(allSockets), len(procMap), snap.Hash[:12])
+
+			if reporter != nil {
+				if err := reporter.ReportSnapshot(ctx, lic.CompanyID, snap); err != nil {
+					logger.Printf("[CYCLE] telemetry error: %v", err)
+				}
+			}
+			cancel()
 
 		case a, ok := <-anomalies:
 			if !ok {

@@ -85,15 +85,16 @@ func TestDeadMansSwitchAlert(t *testing.T) {
 
 // TestAgentRecovery verifies status change on recovery
 func TestAgentRecovery(t *testing.T) {
-	monitor := NewHeartbeatMonitor(10*time.Millisecond, 50*time.Millisecond)
+	// Silence threshold 500ms so we can assert recovery before silence expires again.
+	monitor := NewHeartbeatMonitor(10*time.Millisecond, 500*time.Millisecond)
 	monitor.Start()
 	defer monitor.Stop()
 
 	// Record initial heartbeat
 	monitor.RecordHeartbeat("agent-1")
 
-	// Wait for silence
-	time.Sleep(100 * time.Millisecond)
+	// Wait well past silence threshold
+	time.Sleep(700 * time.Millisecond)
 
 	// Drain alert
 	select {
@@ -110,10 +111,10 @@ func TestAgentRecovery(t *testing.T) {
 	// Record recovery heartbeat
 	monitor.RecordHeartbeat("agent-1")
 
-	// Wait for next check
-	time.Sleep(50 * time.Millisecond)
+	// Wait for one check interval, still well within the new silence threshold (500ms).
+	time.Sleep(30 * time.Millisecond)
 
-	// Check agent recovered
+	// Check agent recovered — LastSeen is fresh so silence threshold hasn't expired.
 	status = monitor.GetAgentStatus("agent-1")
 	if status.Status != "active" {
 		t.Errorf("expected active status after recovery, got %s", status.Status)

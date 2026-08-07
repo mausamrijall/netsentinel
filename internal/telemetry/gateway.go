@@ -17,6 +17,7 @@ import (
 	"github.com/go-chi/chi/v5"
 	"github.com/go-chi/chi/v5/middleware"
 	"github.com/gorilla/websocket"
+	"gorm.io/datatypes"
 	"gorm.io/gorm"
 
 	"netsentinel/internal/db"
@@ -147,6 +148,7 @@ func (hs *HTTPServer) setupRoutes() {
 		// Snapshot endpoints
 		r.Get("/snapshots/{host_id}", hs.handleGetSnapshots)
 		r.Get("/snapshots/{host_id}/{seq_no}", hs.handleGetSnapshot)
+		r.Post("/snapshots", hs.handleIngestSnapshot)
 
 		// Anomaly endpoints
 		r.Get("/anomalies", hs.handleGetAnomalies)
@@ -820,4 +822,56 @@ func (ab *AlertBroadcaster) stop() {
 		delete(ab.clients, client)
 		close(client.done)
 	}
+}
+
+// IngestRequest is the payload sent by the agent on each collection cycle.
+type IngestRequest struct {
+	AgentID    string                `json:"agent_id"`
+	HostID     string                `json:"host_id"`
+	SequenceNo int64                 `json:"sequence_no"`
+	Timestamp  int64                 `json:"timestamp"`
+	Hash       string                `json:"hash"`
+	Sockets    json.RawMessage       `json:"sockets"`
+	Processes  json.RawMessage       `json:"processes"`
+}
+
+// handleIngestSnapshot accepts POST /api/v1/snapshots from agents.
+func (hs *HTTPServer) handleIngestSnapshot(w http.ResponseWriter, r *http.Request) {
+	var req IngestRequest
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+		hs.writeError(w, http.StatusBadRequest, "invalid JSON body", 400)
+		return
+	}
+	if req.AgentID == "" || req.HostID == "" {
+		hs.writeError(w, http.StatusBadRequest, "agent_id and host_id required", 400)
+		return
+	}
+
+	agent := &db.AgentNode{
+		AgentID:  req.AgentID,
+		Hostname: req.HostID,
+		Status:   "active",
+		LastSeen: time.Now(),
+	}
+	if err := hs.repo.CreateOrUpdateAgent(agent); err != nil {
+		hs.writeError(w, http.StatusInternalServerError, "could not register agent", 500)
+		return
+	}
+
+	rec := db.SnapshotRecord{
+		AgentNodeID:  agent.ID,
+		HostID:       req.HostID,
+		SequenceNo:   req.SequenceNo,
+		Timestamp:    time.Unix(0, req.Timestamp),
+		SnapshotHash: req.Hash,
+		Data:         datatypes.JSON(req.Sockets),
+	}
+	if err := hs.repo.BatchInsertSnapshots([]db.SnapshotRecord{rec}, 1); err != nil {
+		hs.writeError(w, http.StatusInternalServerError, "snapshot storage failed", 500)
+		return
+	}
+
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(http.StatusCreated)
+	json.NewEncoder(w).Encode(SuccessResponse{Message: "snapshot accepted"})
 }
