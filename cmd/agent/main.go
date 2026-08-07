@@ -1,10 +1,12 @@
 package main
 
 import (
+	"encoding/json"
 	"flag"
 	"log"
 	"os"
 	"os/signal"
+	"path/filepath"
 	"syscall"
 	"time"
 
@@ -146,6 +148,21 @@ func main() {
 	logger.Println("PHASE 5: eBPF Event Detection")
 	logger.Println("━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━")
 	allowlist := ebpf.NewAllowlist()
+	allowlistPath := cfg.EBPF().AllowlistPath
+	if err := allowlist.LoadFromFile(allowlistPath); err != nil {
+		if os.IsNotExist(err) {
+			logger.Printf("  ⚠️  No allowlist at %s — writing default", allowlistPath)
+			if werr := writeDefaultAllowlist(allowlistPath); werr != nil {
+				logger.Printf("  ⚠️  Could not write default allowlist: %v (all processes allowed)", werr)
+			} else {
+				_ = allowlist.LoadFromFile(allowlistPath)
+			}
+		} else {
+			logger.Printf("  ⚠️  Allowlist load error: %v (all processes allowed)", err)
+		}
+	} else {
+		logger.Printf("  ✅ Allowlist loaded from %s", allowlistPath)
+	}
 	ebpfConsumer, ebpfErr := ebpf.NewEventConsumerV2(cfg.EBPF().ProbesPath, cfg.EBPF().FallbackEnabled)
 	var detector *ebpf.EventDetector
 	if ebpfErr != nil {
@@ -219,4 +236,27 @@ func main() {
 			os.Exit(0)
 		}
 	}
+}
+
+// writeDefaultAllowlist seeds a JSON allowlist with common system processes
+// so the detector has a working baseline on first install.
+func writeDefaultAllowlist(path string) error {
+	entries := []map[string]interface{}{
+		{"name": "systemd", "paths": []string{"/usr/lib/systemd/systemd"}, "ports_allowed": []int{}, "severity": 9, "verified": true},
+		{"name": "sshd", "paths": []string{"/usr/sbin/sshd"}, "ports_allowed": []int{22}, "severity": 8, "verified": true},
+		{"name": "nginx", "paths": []string{"/usr/sbin/nginx"}, "ports_allowed": []int{80, 443}, "severity": 7, "verified": true},
+		{"name": "netsentinel-agent", "paths": []string{"/usr/local/bin/netsentinel-agent"}, "ports_allowed": []int{}, "severity": 1, "verified": true},
+		{"name": "node", "paths": []string{"/usr/bin/node"}, "ports_allowed": []int{3000}, "severity": 5, "verified": true},
+		{"name": "postgres", "paths": []string{"/usr/lib/postgresql/bin/postgres"}, "ports_allowed": []int{5432}, "severity": 6, "verified": true},
+	}
+
+	data, err := json.MarshalIndent(entries, "", "  ")
+	if err != nil {
+		return err
+	}
+
+	if err := os.MkdirAll(filepath.Dir(path), 0755); err != nil {
+		return err
+	}
+	return os.WriteFile(path, data, 0600)
 }
