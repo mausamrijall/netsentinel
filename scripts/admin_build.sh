@@ -158,7 +158,8 @@ while [[ $# -gt 0 ]]; do
 done
 
 # Set defaults
-PROJECT_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+PROJECT_ROOT="$(cd "$SCRIPT_DIR/.." && pwd)"   # repo root, not scripts/
 OUTPUT_DIR="${OUTPUT_DIR:-$PROJECT_ROOT/delivery}"
 PRIVATE_KEY_PATH="${PRIVATE_KEY_PATH:-$PROJECT_ROOT/keys/private.key}"
 PUBLIC_KEY_PATH="$PROJECT_ROOT/keys/public.key"
@@ -218,7 +219,7 @@ log_info "Creating license for $COMPANY_NAME..."
 
 LICENSE_FILE="$LICENSE_DIR/${COMPANY_ID}-${SUBSCRIPTION_TYPE}.json"
 
-"$PROJECT_ROOT/scripts/generate-license.sh" create-license \
+"$SCRIPT_DIR/generate-license.sh" create-license \
     --company "$COMPANY_ID" \
     --nodes "$MAX_NODES" \
     --days "$SUBSCRIPTION_DAYS" \
@@ -230,7 +231,7 @@ log_success "License created: $LICENSE_FILE"
 
 # Verify license
 log_info "Verifying license..."
-"$PROJECT_ROOT/scripts/generate-license.sh" verify-license \
+"$SCRIPT_DIR/generate-license.sh" verify-license \
     --license "$LICENSE_FILE" \
     > /dev/null 2>&1
 log_success "License verification passed"
@@ -243,11 +244,11 @@ PUBLIC_KEY=$(cat "$PUBLIC_KEY_PATH")
 cd "$PROJECT_ROOT"
 CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -mod=mod -trimpath \
     -ldflags="-X main.Version=v${VERSION} -X main.BuildTime=$(date +%Y-%m-%d) -X netsentinel/internal/license.PublicKeyEd25519=${PUBLIC_KEY} -s -w" \
-    -o "bin/netsentinel-agent-linux-amd64" ./cmd/agent \
+    -o "$PROJECT_ROOT/bin/netsentinel-agent-linux-amd64" ./cmd/agent \
     > /dev/null 2>&1
 
 log_success "Binary built: bin/netsentinel-agent-linux-amd64"
-BINARY_SIZE=$(du -h "bin/netsentinel-agent-linux-amd64" | cut -f1)
+BINARY_SIZE=$(du -h "$PROJECT_ROOT/bin/netsentinel-agent-linux-amd64" | cut -f1)
 log_info "Binary size: $BINARY_SIZE"
 
 # Step 4: Create deployment package
@@ -261,23 +262,23 @@ rm -rf "$PACKAGE_DIR"
 mkdir -p "$PACKAGE_DIR"
 
 # Copy binary and license
-cp "bin/netsentinel-agent-linux-amd64" "$PACKAGE_DIR/"
+cp "$PROJECT_ROOT/bin/netsentinel-agent-linux-amd64" "$PACKAGE_DIR/"
 cp "$LICENSE_FILE" "$PACKAGE_DIR/LICENSE.json"
 
 # Copy control center
-cp "start.sh" "$PACKAGE_DIR/"
+cp "$PROJECT_ROOT/start.sh" "$PACKAGE_DIR/"
 
 # Create Documentation folder
 mkdir -p "$PACKAGE_DIR/Documentation"
 
-# Copy all documentation files
-cp "README.md" "$PACKAGE_DIR/Documentation/00-README.md"
-cp "START_GUIDE.md" "$PACKAGE_DIR/Documentation/01-CONTROL-CENTER-GUIDE.md"
-cp "LICENSING_IMPLEMENTATION.md" "$PACKAGE_DIR/Documentation/02-FEATURES-GUIDE.md"
-cp "API_GUIDE.md" "$PACKAGE_DIR/Documentation/03-API-GUIDE.md"
-cp "DASHBOARD_GUIDE.md" "$PACKAGE_DIR/Documentation/04-DASHBOARD-GUIDE.md"
-cp "ADMIN_GUIDE.md" "$PACKAGE_DIR/Documentation/05-ADMIN-GUIDE.md"
-cp "QUICK-START.md" "$PACKAGE_DIR/Documentation/06-QUICK-REFERENCE.md"
+# Copy documentation — paths reflect reference/ layout after repo reorganisation
+cp "$PROJECT_ROOT/README.md"                                        "$PACKAGE_DIR/Documentation/00-README.md"
+cp "$PROJECT_ROOT/reference/guide/START_GUIDE.md"                   "$PACKAGE_DIR/Documentation/01-CONTROL-CENTER-GUIDE.md"
+cp "$PROJECT_ROOT/reference/licensing/CLIENT_DEPLOYMENT_GUIDE.md"   "$PACKAGE_DIR/Documentation/02-FEATURES-GUIDE.md"
+cp "$PROJECT_ROOT/reference/docs/API_GUIDE.md"                      "$PACKAGE_DIR/Documentation/03-API-GUIDE.md"
+cp "$PROJECT_ROOT/reference/docs/DASHBOARD_GUIDE.md"                "$PACKAGE_DIR/Documentation/04-DASHBOARD-GUIDE.md"
+cp "$PROJECT_ROOT/reference/licensing/ADMIN_GUIDE.md"               "$PACKAGE_DIR/Documentation/05-ADMIN-GUIDE.md"
+cp "$PROJECT_ROOT/reference/docs/QUICK-START.md"                    "$PACKAGE_DIR/Documentation/06-QUICK-REFERENCE.md"
 
 # Create quick-start symlinks for convenience
 ln -sf Documentation/00-README.md "$PACKAGE_DIR/README.md"
@@ -335,7 +336,8 @@ log_success "Deployment directory created: $PACKAGE_DIR"
 # Step 5: Generate checksums
 log_header "Step 5: Generate Checksums"
 cd "$PACKAGE_DIR"
-sha256sum * > CHECKSUMS.txt
+# Hash only regular files (skip dirs and symlinks which sha256sum can't hash)
+find . -type f ! -name "CHECKSUMS.txt" | sort | xargs sha256sum > CHECKSUMS.txt
 log_success "SHA256 checksums generated"
 
 # Step 6: Create compressed packages (tar.gz and zip)

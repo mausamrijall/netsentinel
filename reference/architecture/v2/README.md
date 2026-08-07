@@ -1,5 +1,11 @@
 # NetSentinel v2: Unbypassable Agent Architecture
 
+> **This document is a design specification, not a description of the shipped
+> build.** As of `v2.0.0-beta`, `pkg/ebpf`, `pkg/tpm` and `pkg/formal` compile and
+> pass their tests but are not yet imported by the agent or server. For what the
+> beta actually does today, see
+> [RELEASE-NOTES-v2.0.0-beta.md](RELEASE-NOTES-v2.0.0-beta.md).
+
 ## Overview
 
 NetSentinel v2 represents a revolutionary approach to endpoint security by making the detection agent fundamentally immune to evasion techniques. Through three complementary security tiers, NetSentinel becomes **unbypassable** – resisting attacks at kernel level, hardware level, and mathematical level.
@@ -208,7 +214,8 @@ docs/v2/
 ├── 01-EBPF-KERNEL-PROBES.md           # Ring-0 detection (750 lines)
 ├── 02-TPM-HARDWARE-TRUST.md            # Hardware trust (600 lines)
 ├── 03-FORMAL-VERIFICATION.md           # Crash-free proof (500 lines)
-└── 04-INTEGRATION-ROADMAP.md           # Deployment plan (700 lines)
+├── 04-INTEGRATION-ROADMAP.md           # Deployment plan (700 lines)
+└── RELEASE-NOTES-v2.0.0-beta.md         # What actually shipped in the beta
 
 pkg/
 ├── ebpf/
