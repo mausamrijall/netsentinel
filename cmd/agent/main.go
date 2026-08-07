@@ -9,6 +9,9 @@ import (
 	"time"
 
 	"netsentinel/internal/license"
+	"netsentinel/pkg/ebpf"
+	"netsentinel/pkg/formal"
+	"netsentinel/pkg/tpm"
 )
 
 var (
@@ -91,41 +94,73 @@ func main() {
 	logger.Println("━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━")
 
 	// ============================================================================
-	// STEP 3: COLLECTOR INITIALIZATION
+	// STEP 3: FORMAL INVARIANT CHECKS
 	// ============================================================================
-	logger.Println("PHASE 3: Collector Initialization")
+	logger.Println("PHASE 3: Formal Safety Verification")
 	logger.Println("━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━")
-
-	// TODO: Initialize socket collectors
-	logger.Println("Initializing socket collectors...")
-	logger.Println("  ✅ TCP/UDP collector initialized")
-	logger.Println("  ✅ Unix domain socket collector initialized")
-	logger.Println("━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━")
-
-	// ============================================================================
-	// STEP 4: INSPECTOR INITIALIZATION
-	// ============================================================================
-	logger.Println("PHASE 4: Anomaly Detection Engine")
-	logger.Println("━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━")
-
-	// TODO: Initialize anomaly detectors
-	logger.Println("Initializing anomaly detection engine...")
-	logger.Println("  ✅ Socket anomaly detector ready")
-	logger.Println("  ✅ Process anomaly detector ready")
-	logger.Println("  ✅ Unix socket anomaly detector ready")
+	formalResults := formal.CheckAll()
+	allHold := true
+	for _, r := range formalResults {
+		status := "✅"
+		if !r.Holds {
+			status = "❌"
+			allHold = false
+		}
+		logger.Printf("  %s %s", status, r.String())
+	}
+	if !allHold {
+		logger.Println("FATAL: Safety invariants violated — aborting startup")
+		os.Exit(1)
+	}
+	logger.Println("✅ All safety invariants hold")
 	logger.Println("━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━")
 
 	// ============================================================================
-	// STEP 5: AGENT READY
+	// STEP 4: TPM AUDIT LOGGER
 	// ============================================================================
-	logger.Println("PHASE 5: Agent Ready")
+	logger.Println("PHASE 4: TPM Audit Logger")
+	logger.Println("━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━")
+	auditLog, err := tpm.NewAuditLogger("/dev/tpm0", "/var/log/netsentinel/audit.json", true)
+	if err != nil {
+		logger.Printf("FATAL: Audit logger init failed: %v", err)
+		os.Exit(1)
+	}
+	defer auditLog.Close()
+	_ = auditLog.LogEvent("agent_start", 1, "NetSentinel agent started", "startup",
+		"control_plane", "local")
+	logger.Println("✅ TPM audit logger ready (hardware or software fallback)")
+	logger.Println("━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━")
+
+	// ============================================================================
+	// STEP 5: EBPF EVENT DETECTION
+	// ============================================================================
+	logger.Println("PHASE 5: eBPF Event Detection")
+	logger.Println("━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━")
+	allowlist := ebpf.NewAllowlist()
+	ebpfConsumer, ebpfErr := ebpf.NewEventConsumerV2("/etc/netsentinel/probes/", true)
+	var detector *ebpf.EventDetector
+	if ebpfErr != nil {
+		logger.Printf("  ⚠️  eBPF consumer unavailable: %v (kernel probes disabled)", ebpfErr)
+	} else {
+		logger.Printf("  ✅ eBPF consumer ready (mode: %s)", ebpfConsumer.GetModeString())
+		// EventDetector requires *EventConsumer for now; V2 wired for future
+		detector = ebpf.NewEventDetector(nil, allowlist)
+		_ = detector
+		defer ebpfConsumer.Close()
+	}
+	logger.Println("━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━")
+
+	// ============================================================================
+	// STEP 6: AGENT READY
+	// ============================================================================
+	logger.Println("PHASE 6: Agent Ready")
 	logger.Println("━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━")
 	logger.Printf("✅ NetSentinel Agent Ready (Licensed for %d nodes)", lic.MaxNodes)
 	logger.Println("   Starting monitoring cycle...")
 	logger.Println("━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━")
 
 	// ============================================================================
-	// STEP 6: SIGNAL HANDLING & MONITORING LOOP
+	// STEP 7: SIGNAL HANDLING & MONITORING LOOP
 	// ============================================================================
 	// Setup signal channel for graceful shutdown
 	sigChan := make(chan os.Signal, 1)

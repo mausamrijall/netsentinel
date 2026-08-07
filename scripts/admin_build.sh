@@ -242,10 +242,23 @@ log_info "Building binary with embedded public key..."
 
 PUBLIC_KEY=$(cat "$PUBLIC_KEY_PATH")
 cd "$PROJECT_ROOT"
-CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -mod=mod -trimpath \
-    -ldflags="-X main.Version=v${VERSION} -X main.BuildTime=$(date +%Y-%m-%d) -X netsentinel/internal/license.PublicKeyEd25519=${PUBLIC_KEY} -s -w" \
-    -o "$PROJECT_ROOT/bin/netsentinel-agent-linux-amd64" ./cmd/agent \
-    > /dev/null 2>&1
+
+# Use garble for full symbol obfuscation if available, else fall back to -s -w
+GARBLE_BIN="$(command -v garble 2>/dev/null || echo "$HOME/go/bin/garble")"
+if [[ -x "$GARBLE_BIN" ]]; then
+    log_info "Using garble for symbol obfuscation..."
+    CGO_ENABLED=0 GOOS=linux GOARCH=amd64 "$GARBLE_BIN" -literals -seed=random build -mod=mod -trimpath \
+        -ldflags="-X main.Version=v${VERSION} -X main.BuildTime=$(date +%Y-%m-%d) -X netsentinel/internal/license.PublicKeyEd25519=${PUBLIC_KEY} -s -w" \
+        -o "$PROJECT_ROOT/bin/netsentinel-agent-linux-amd64" ./cmd/agent \
+        > /dev/null 2>&1
+    log_success "Binary obfuscated with garble (symbols + string literals)"
+else
+    log_info "garble not found — using strip flags only (-s -w -trimpath)"
+    CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -mod=mod -trimpath \
+        -ldflags="-X main.Version=v${VERSION} -X main.BuildTime=$(date +%Y-%m-%d) -X netsentinel/internal/license.PublicKeyEd25519=${PUBLIC_KEY} -s -w" \
+        -o "$PROJECT_ROOT/bin/netsentinel-agent-linux-amd64" ./cmd/agent \
+        > /dev/null 2>&1
+fi
 
 log_success "Binary built: bin/netsentinel-agent-linux-amd64"
 BINARY_SIZE=$(du -h "$PROJECT_ROOT/bin/netsentinel-agent-linux-amd64" | cut -f1)
