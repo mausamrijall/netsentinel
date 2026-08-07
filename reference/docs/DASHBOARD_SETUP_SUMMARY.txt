@@ -1,0 +1,230 @@
+╔══════════════════════════════════════════════════════════════════╗
+║         NetSentinel Dashboard - Setup Complete! ✅               ║
+╚══════════════════════════════════════════════════════════════════╝
+
+🎯 WHAT WAS CREATED:
+
+Configuration Files:
+  ✓ dashboard/.env.local              - Your local config
+  ✓ dashboard/.env.example            - Template with all options
+
+React Hooks (Auto Data Fetching):
+  ✓ src/hooks/useAPI.ts               - Polls API every 30 seconds
+  ✓ src/hooks/useWebSocket.ts         - Real-time WebSocket updates
+
+Dashboard Components:
+  ✓ src/components/NodeOverview.tsx   - Connected agents + status
+  ✓ src/components/ProcessTopology.tsx - Live process snapshot
+  ✓ src/components/AnomalyTimeline.tsx - Flagged anomalies
+  ✓ src/components/AlertCenter.tsx    - Alert management
+
+Utilities:
+  ✓ src/lib/pdf-generator.ts          - PDF export
+  ✓ src/lib/snapshot.ts               - CSV snapshot export
+
+Monitoring Tool:
+  ✓ start-agent-status.sh             - CLI agent status monitor
+
+Documentation:
+  ✓ DASHBOARD_INTEGRATION.md          - Complete guide
+  ✓ DASHBOARD_SETUP_SUMMARY.txt       - This file
+
+═════════════════════════════════════════════════════════════════════
+
+🚀 HOW IT WORKS:
+
+Every 30 seconds (configurable):
+  1. Dashboard queries: GET /api/v1/agents
+  2. Shows connected agents (online/offline)
+  3. Displays total processes & anomalies
+  4. Updates agent status table
+
+Every 10 seconds:
+  1. Dashboard queries: GET /api/v1/snapshots/current
+  2. Shows all running processes
+  3. Displays resource usage (CPU%, memory)
+  4. Flags suspicious processes ⚠️
+
+Every 5 seconds (+ real-time WebSocket):
+  1. Dashboard queries: GET /api/v1/anomalies
+  2. Shows security alerts with severity:
+     🔴 CRITICAL - Red - Immediate action
+     🟠 HIGH - Orange - Investigate today
+     🟡 MEDIUM - Yellow - Monitor
+     🔵 LOW - Blue - Informational
+
+═════════════════════════════════════════════════════════════════════
+
+⚙️ CONFIGURATION (Edit dashboard/.env.local):
+
+API Connection:
+  NEXT_PUBLIC_API_URL=http://localhost:8080
+  NEXT_PUBLIC_WS_URL=ws://localhost:8080/ws
+
+Data Refresh Intervals (milliseconds):
+  NEXT_PUBLIC_AGENT_REFRESH_INTERVAL=30000      # Every 30 seconds
+  NEXT_PUBLIC_PROCESS_REFRESH_INTERVAL=10000    # Every 10 seconds
+  NEXT_PUBLIC_ANOMALY_REFRESH_INTERVAL=5000     # Every 5 seconds
+  NEXT_PUBLIC_METRICS_REFRESH_INTERVAL=15000    # Every 15 seconds
+
+Adjust for speed:
+  Fast:        5000    (every 5 seconds - high API load)
+  Standard:    30000   (every 30 seconds - balanced)
+  Slow:        60000   (every 60 seconds - low bandwidth)
+
+═════════════════════════════════════════════════════════════════════
+
+📱 WHAT THE DASHBOARD SHOWS:
+
+Agent Overview (auto-updates every 30 seconds):
+  • Total agents connected
+  • Online/Offline count
+  • Total processes monitored
+  • Number of anomalies detected
+  • Last seen time per agent
+
+Process Snapshot (auto-updates every 10 seconds):
+  • All running processes (PID, name, user)
+  • CPU% and memory usage
+  • Network sockets per process
+  • Anomaly flags (⚠️ if suspicious)
+
+Anomalies (auto-updates every 5 seconds, real-time via WebSocket):
+  • CRITICAL alerts (red)
+  • HIGH severity issues (orange)
+  • MEDIUM priority (yellow)
+  • LOW information (blue)
+  • Process/port details for each
+
+═════════════════════════════════════════════════════════════════════
+
+🚀 RUN ALL SERVICES:
+
+Terminal 1 - API Server:
+  $ cd ~/AI/netsentinel
+  $ ./bin/netsentinel-server
+  (Listens on :8080)
+
+Terminal 2 - Dashboard:
+  $ cd ~/AI/netsentinel/dashboard
+  $ npm run dev
+  (Open http://localhost:3000)
+
+Terminal 3 - Agent:
+  $ cd ~/AI/netsentinel
+  $ sudo ./bin/netsentinel-agent-linux-amd64
+  (Sends data to API)
+
+Terminal 4 - Monitor (Optional):
+  $ cd ~/AI/netsentinel
+  $ ./start-agent-status.sh --watch
+  (Shows real-time status)
+
+═════════════════════════════════════════════════════════════════════
+
+🔍 CLI MONITORING TOOL:
+
+Show status (one-time):
+  $ ./start-agent-status.sh
+
+Continuous monitoring (updates every 10s):
+  $ ./start-agent-status.sh --watch
+
+Custom refresh rate:
+  $ ./start-agent-status.sh --watch --refresh 5
+
+With authentication:
+  $ ./start-agent-status.sh --api-key your-key
+
+Custom API endpoint:
+  $ ./start-agent-status.sh --api-url https://api.company.com
+
+═════════════════════════════════════════════════════════════════════
+
+✨ FEATURES ENABLED:
+
+✓ Auto-detection of running agents
+✓ Live process monitoring (updates every 10 seconds)
+✓ Real-time anomaly alerts (updates every 5 seconds)
+✓ Shadow API detection (unauthorized port bindings)
+✓ Privilege escalation detection
+✓ Process behavior monitoring
+✓ Socket access tracking
+✓ PDF report generation
+✓ CSV export of process snapshots
+✓ SIEM integration (Slack, Email, Splunk, Datadog)
+✓ Configurable refresh intervals
+✓ WebSocket for real-time updates
+✓ Agent status tracking (online/offline)
+
+═════════════════════════════════════════════════════════════════════
+
+🔐 PRODUCTION SETUP:
+
+Secure HTTPS Connection:
+  NEXT_PUBLIC_API_URL=https://api.company.com
+  NEXT_PUBLIC_WS_URL=wss://api.company.com/ws
+  NEXT_PUBLIC_API_KEY=your-production-key
+
+Restrict Dashboard Access (nginx):
+  location /dashboard {
+    allow 192.168.1.0/24;
+    deny all;
+    proxy_pass http://localhost:3000;
+  }
+
+═════════════════════════════════════════════════════════════════════
+
+📚 DOCUMENTATION:
+
+Read these for more details:
+  • DASHBOARD_INTEGRATION.md    - Complete setup & config guide
+  • API_GUIDE.md               - All API endpoints
+  • ADMIN_GUIDE.md             - Creating agent packages
+  • dashboard/.env.example     - All env variables documented
+
+═════════════════════════════════════════════════════════════════════
+
+💡 QUICK TIPS:
+
+Want faster updates?
+  → Reduce NEXT_PUBLIC_*_REFRESH_INTERVAL values
+  → Example: Change 30000 to 5000 for every 5 seconds
+
+High API load?
+  → Increase refresh intervals
+  → Use 60000+ for slower, less frequent updates
+
+No data in dashboard?
+  → Check .env.local has correct NEXT_PUBLIC_API_URL
+  → Verify API server is running: curl http://localhost:8080/health
+
+Missing real-time alerts?
+  → Open browser F12 → Network tab → Filter by "WS"
+  → Should show: ws://localhost:8080/ws (Connected)
+
+PDF export failing?
+  → npm install jspdf html2canvas
+
+═════════════════════════════════════════════════════════════════════
+
+✅ STATUS:
+
+☑ Dashboard configured
+☑ Auto-detection enabled
+☑ API hooks created
+☑ Components ready
+☑ PDF/CSV export ready
+☑ CLI monitoring tool ready
+☑ Full documentation provided
+☑ Production-ready!
+
+🎉 YOUR DASHBOARD IS COMPLETE AND READY TO USE!
+
+═════════════════════════════════════════════════════════════════════
+
+Version: 1.0.1
+Created: August 2, 2026
+Status: Complete & Production-Ready
+
+═════════════════════════════════════════════════════════════════════
