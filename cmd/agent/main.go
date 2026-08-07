@@ -8,6 +8,7 @@ import (
 	"syscall"
 	"time"
 
+	"netsentinel/internal/config"
 	"netsentinel/internal/license"
 	"netsentinel/pkg/ebpf"
 	"netsentinel/pkg/formal"
@@ -87,10 +88,18 @@ func main() {
 	// ============================================================================
 	logger.Println("PHASE 2: Configuration Loading")
 	logger.Println("━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━")
-
-	// TODO: Load configuration from configPath
 	logger.Printf("Loading configuration from: %s", *configPath)
-	logger.Println("✅ Configuration loaded")
+	cfg, err := config.Load(*configPath)
+	if err != nil {
+		logger.Printf("FATAL: Configuration error: %v", err)
+		os.Exit(1)
+	}
+	logger.Printf("  ✅ interval:          %v", cfg.Agent.Interval)
+	logger.Printf("  ✅ remediation mode:  %s", cfg.Remediation.Mode)
+	logger.Printf("  ✅ log level:         %s", cfg.Logging.Level)
+	logger.Printf("  ✅ dashboard port:    %d", cfg.Dashboard.Port)
+	logger.Printf("  ✅ ebpf probes:       %s", cfg.EBPF().ProbesPath)
+	logger.Printf("  ✅ tpm device:        %s", cfg.TPM.Device)
 	logger.Println("━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━")
 
 	// ============================================================================
@@ -120,7 +129,7 @@ func main() {
 	// ============================================================================
 	logger.Println("PHASE 4: TPM Audit Logger")
 	logger.Println("━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━")
-	auditLog, err := tpm.NewAuditLogger("/dev/tpm0", "/var/log/netsentinel/audit.json", true)
+	auditLog, err := tpm.NewAuditLogger(cfg.TPM.Device, cfg.TPM.AuditLog, cfg.TPM.SoftwareFallback)
 	if err != nil {
 		logger.Printf("FATAL: Audit logger init failed: %v", err)
 		os.Exit(1)
@@ -137,7 +146,7 @@ func main() {
 	logger.Println("PHASE 5: eBPF Event Detection")
 	logger.Println("━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━")
 	allowlist := ebpf.NewAllowlist()
-	ebpfConsumer, ebpfErr := ebpf.NewEventConsumerV2("/etc/netsentinel/probes/", true)
+	ebpfConsumer, ebpfErr := ebpf.NewEventConsumerV2(cfg.EBPF().ProbesPath, cfg.EBPF().FallbackEnabled)
 	var detector *ebpf.EventDetector
 	if ebpfErr != nil {
 		logger.Printf("  ⚠️  eBPF consumer unavailable: %v (kernel probes disabled)", ebpfErr)
@@ -170,8 +179,8 @@ func main() {
 
 	logger.Println("Agent monitoring active. Press Ctrl+C to exit.")
 
-	// Monitoring ticker (every 30 seconds)
-	ticker := time.NewTicker(30 * time.Second)
+	// Monitoring ticker driven by config interval
+	ticker := time.NewTicker(cfg.Agent.Interval)
 	defer ticker.Stop()
 
 	// Main monitoring loop
