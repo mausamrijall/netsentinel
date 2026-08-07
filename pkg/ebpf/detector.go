@@ -18,9 +18,15 @@ type Anomaly struct {
 	KernelNs  uint64 // Original kernel timestamp (immutable)
 }
 
+// eventSource is satisfied by both EventConsumer and EventConsumerV2.
+type eventSource interface {
+	StartReader() error
+	EventChannel() <-chan interface{}
+}
+
 // EventDetector detects anomalies from eBPF events
 type EventDetector struct {
-	consumer    *EventConsumer
+	consumer    eventSource
 	allowlist   *Allowlist
 	anomalies   chan Anomaly
 	stopChan    chan struct{}
@@ -39,8 +45,8 @@ type EventDetector struct {
 	}
 }
 
-// NewEventDetector creates detector from eBPF consumer
-func NewEventDetector(consumer *EventConsumer, allowlist *Allowlist) *EventDetector {
+// NewEventDetector creates detector from an event source (EventConsumer or EventConsumerV2).
+func NewEventDetector(consumer eventSource, allowlist *Allowlist) *EventDetector {
 	return &EventDetector{
 		consumer:  consumer,
 		allowlist: allowlist,

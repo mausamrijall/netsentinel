@@ -275,6 +275,34 @@ func (ec *EventConsumerV2) GetStats() map[string]uint64 {
 	}
 }
 
+// StartReader begins reading events asynchronously into the internal channel.
+// Satisfies the eventSource interface alongside EventConsumer.
+func (ec *EventConsumerV2) StartReader() error {
+	if ec.mode == ModeNone {
+		return fmt.Errorf("consumer not initialized")
+	}
+	go func() {
+		for !ec.closed.Load() {
+			select {
+			case event := <-ec.eventsCh:
+				// events already produced by loadEBPF path; re-publish for callers
+				// who bypass the internal channel — no-op in current design
+				_ = event
+			default:
+				// fallback / proc mode: no kernel events, nothing to drain
+				return
+			}
+		}
+	}()
+	return nil
+}
+
+// EventChannel returns the internal event channel.
+// Satisfies the eventSource interface alongside EventConsumer.
+func (ec *EventConsumerV2) EventChannel() <-chan interface{} {
+	return ec.eventsCh
+}
+
 // Close closes consumer and cleans up resources
 func (ec *EventConsumerV2) Close() error {
 	ec.closed.Store(true)

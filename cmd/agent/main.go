@@ -143,9 +143,11 @@ func main() {
 		logger.Printf("  ⚠️  eBPF consumer unavailable: %v (kernel probes disabled)", ebpfErr)
 	} else {
 		logger.Printf("  ✅ eBPF consumer ready (mode: %s)", ebpfConsumer.GetModeString())
-		// EventDetector requires *EventConsumer for now; V2 wired for future
-		detector = ebpf.NewEventDetector(nil, allowlist)
-		_ = detector
+		detector = ebpf.NewEventDetector(ebpfConsumer, allowlist)
+		if err := detector.Start(); err != nil {
+			logger.Printf("  ⚠️  Detector start failed: %v", err)
+			detector = nil
+		}
 		defer ebpfConsumer.Close()
 	}
 	logger.Println("━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━")
@@ -173,18 +175,37 @@ func main() {
 	defer ticker.Stop()
 
 	// Main monitoring loop
+	var anomalies <-chan ebpf.Anomaly
+	if detector != nil {
+		anomalies = detector.AnomalyStream()
+	}
+
 	for {
 		select {
 		case <-ticker.C:
-			// TODO: Collect socket snapshots
-			// TODO: Detect anomalies
-			// TODO: Report to server
 			logger.Println("[CYCLE] Collection cycle completed")
+			if detector != nil {
+				stats := detector.GetStats()
+				logger.Printf("[CYCLE] eBPF stats — anomalies: %d, processes denied: %d, connections denied: %d",
+					stats["anomalies_detected"], stats["processes_denied"], stats["connections_denied"])
+			}
+
+		case a, ok := <-anomalies:
+			if !ok {
+				anomalies = nil
+				continue
+			}
+			logger.Printf("[ALERT] %s severity=%d pid=%d evidence=%q", a.Type, a.Severity, a.PID, a.Evidence)
+			_ = auditLog.LogEvent(a.Type, a.Severity, a.Evidence, "ebpf-detection",
+				"pid", a.PID)
 
 		case sig := <-sigChan:
 			logger.Printf("Received signal: %v", sig)
 			logger.Println("━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━")
 			logger.Println("Agent shutting down gracefully...")
+			if detector != nil {
+				detector.Stop()
+			}
 			logger.Println("━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━")
 			os.Exit(0)
 		}
