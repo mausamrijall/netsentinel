@@ -26,6 +26,9 @@ type AgentConfig struct {
 	Hostname       string        `yaml:"hostname"`
 	Interval       time.Duration `yaml:"interval"`
 	SnapshotBuffer int           `yaml:"snapshot_buffer"`
+	// Mode is "passive" (monitor + report only, remediation DRY_RUN) or
+	// "active" (monitor + remediate, remediation ENFORCE). Defaults to passive.
+	Mode string `yaml:"mode"`
 }
 
 type DetectionConfig struct {
@@ -54,9 +57,9 @@ type DashboardConfig struct {
 }
 
 type TPMConfig struct {
-	Device          string `yaml:"device"`
-	AuditLog        string `yaml:"audit_log"`
-	SoftwareFallback bool  `yaml:"software_fallback"`
+	Device           string `yaml:"device"`
+	AuditLog         string `yaml:"audit_log"`
+	SoftwareFallback bool   `yaml:"software_fallback"`
 }
 
 type EBPFConfig struct {
@@ -80,6 +83,7 @@ func Defaults() *Config {
 			Hostname:       "auto",
 			Interval:       30 * time.Second,
 			SnapshotBuffer: 100,
+			Mode:           "passive",
 		},
 		Detection: DetectionConfig{
 			AnomalyEngine:    "enabled",
@@ -144,6 +148,11 @@ func (c *Config) validate() error {
 	case "dry_run", "enforce", "alert_only":
 	default:
 		return fmt.Errorf("remediation.mode must be dry_run|enforce|alert_only (got %q)", c.Remediation.Mode)
+	}
+	switch c.Agent.Mode {
+	case "passive", "active":
+	default:
+		return fmt.Errorf("agent.mode must be passive|active (got %q)", c.Agent.Mode)
 	}
 	return nil
 }

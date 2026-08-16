@@ -3,6 +3,8 @@ package report
 import (
 	"encoding/json"
 	"fmt"
+	"os"
+	"strings"
 	"time"
 
 	"github.com/phpdave11/gofpdf"
@@ -13,32 +15,32 @@ import (
 
 // Finding represents a single audit finding
 type Finding struct {
-	ID             string   `json:"id"`
-	Title          string   `json:"title"`
-	Severity       string   `json:"severity"`
-	Description    string   `json:"description"`
-	Remediation    string   `json:"remediation"`
-	AffectedPorts  []int    `json:"affected_ports"`
-	ProcessName    string   `json:"process_name"`
-	Evidence       string   `json:"evidence"`
-	FirstDetected  time.Time `json:"first_detected"`
-	LastDetected   time.Time `json:"last_detected"`
+	ID            string    `json:"id"`
+	Title         string    `json:"title"`
+	Severity      string    `json:"severity"`
+	Description   string    `json:"description"`
+	Remediation   string    `json:"remediation"`
+	AffectedPorts []int     `json:"affected_ports"`
+	ProcessName   string    `json:"process_name"`
+	Evidence      string    `json:"evidence"`
+	FirstDetected time.Time `json:"first_detected"`
+	LastDetected  time.Time `json:"last_detected"`
 }
 
 // AuditReport represents a security audit report
 type AuditReport struct {
-	HostID            string                   `json:"host_id"`
-	Hostname          string                   `json:"hostname"`
-	ReportDate        time.Time                `json:"report_date"`
-	ExecSummary       string                   `json:"exec_summary"`
-	Findings          []Finding                `json:"findings"`
-	Recommendations   []string                 `json:"recommendations"`
-	ComplianceStatus  map[string]bool          `json:"compliance_status"`
-	RiskScore         float64                  `json:"risk_score"`
-	TotalSockets      int                      `json:"total_sockets"`
-	TotalProcesses    int                      `json:"total_processes"`
-	ScanPeriod        string                   `json:"scan_period"`
-	FindingsCount     int                      `json:"findings_count"`
+	HostID           string          `json:"host_id"`
+	Hostname         string          `json:"hostname"`
+	ReportDate       time.Time       `json:"report_date"`
+	ExecSummary      string          `json:"exec_summary"`
+	Findings         []Finding       `json:"findings"`
+	Recommendations  []string        `json:"recommendations"`
+	ComplianceStatus map[string]bool `json:"compliance_status"`
+	RiskScore        float64         `json:"risk_score"`
+	TotalSockets     int             `json:"total_sockets"`
+	TotalProcesses   int             `json:"total_processes"`
+	ScanPeriod       string          `json:"scan_period"`
+	FindingsCount    int             `json:"findings_count"`
 }
 
 // severityWeight maps severity to risk points
@@ -132,9 +134,9 @@ func NewAuditReport(dbConn *gorm.DB, hostID string) (*AuditReport, error) {
 
 	// Compliance status
 	complianceStatus := map[string]bool{
-		"CIS":   riskScore < 3.0,
-		"NIST":  riskScore < 5.0,
-		"PCI":   criticalCount == 0,
+		"CIS":  riskScore < 3.0,
+		"NIST": riskScore < 5.0,
+		"PCI":  criticalCount == 0,
 	}
 
 	report := &AuditReport{
@@ -276,6 +278,176 @@ func (r *AuditReport) GeneratePDF(filename string) error {
 // GenerateJSON creates a machine-readable JSON report
 func (r *AuditReport) GenerateJSON() ([]byte, error) {
 	return json.MarshalIndent(r, "", "  ")
+}
+
+// GenerateCSV writes a flat per-finding CSV with a leading summary row.
+func (r *AuditReport) GenerateCSV(filename string) error {
+	var b strings.Builder
+
+	b.WriteString("section,key,value\n")
+	b.WriteString(fmt.Sprintf("summary,hostname,%s\n", r.Hostname))
+	b.WriteString(fmt.Sprintf("summary,host_id,%s\n", r.HostID))
+	b.WriteString(fmt.Sprintf("summary,report_date,%s\n", r.ReportDate.Format(time.RFC3339)))
+	b.WriteString(fmt.Sprintf("summary,risk_score,%.1f\n", r.RiskScore))
+	b.WriteString(fmt.Sprintf("summary,total_sockets,%d\n", r.TotalSockets))
+	b.WriteString(fmt.Sprintf("summary,total_processes,%d\n", r.TotalProcesses))
+	b.WriteString(fmt.Sprintf("summary,findings_count,%d\n", r.FindingsCount))
+	b.WriteString(fmt.Sprintf("summary,scan_period,%s\n", r.ScanPeriod))
+	b.WriteString("section,key,value\n")
+	b.WriteString("exec_summary,text," + csvQuote(r.ExecSummary) + "\n")
+
+	b.WriteString("section,key,value\n")
+	b.WriteString("finding,id,title,severity,description,remediation,process_name,evidence\n")
+	for _, f := range r.Findings {
+		ports := make([]string, 0, len(f.AffectedPorts))
+		for _, p := range f.AffectedPorts {
+			ports = append(ports, fmt.Sprintf("%d", p))
+		}
+		b.WriteString(fmt.Sprintf("finding,%s,%s,%s,%s,%s,%s,%s\n",
+			csvQuote(f.ID), csvQuote(f.Title), csvQuote(f.Severity),
+			csvQuote(f.Description), csvQuote(f.Remediation),
+			csvQuote(f.ProcessName), csvQuote(strings.Join(ports, " "))))
+	}
+
+	b.WriteString("section,key,value\n")
+	b.WriteString("recommendation,index,text\n")
+	for i, rec := range r.Recommendations {
+		b.WriteString(fmt.Sprintf("recommendation,%d,%s\n", i+1, csvQuote(rec)))
+	}
+
+	b.WriteString("section,key,value\n")
+	b.WriteString("compliance,framework,status\n")
+	for framework, compliant := range r.ComplianceStatus {
+		b.WriteString(fmt.Sprintf("compliance,%s,%t\n", csvQuote(framework), compliant))
+	}
+
+	if err := os.WriteFile(filename, []byte(b.String()), 0644); err != nil {
+		return fmt.Errorf("write csv: %w", err)
+	}
+	return nil
+}
+
+func csvQuote(s string) string {
+	if strings.ContainsAny(s, ",\"\n") {
+		return `"` + strings.ReplaceAll(s, `"`, `""`) + `"`
+	}
+	return s
+}
+
+// LiveSnapshotSource is the minimal input NewLiveAuditReport needs so the
+// report generator does not depend on the collector package.
+type LiveSnapshotSource struct {
+	HostID         string
+	Hostname       string
+	TotalSockets   int
+	TotalProcesses int
+	Findings       []LiveFinding
+}
+
+// LiveFinding is a report finding produced from a live snapshot anomaly.
+type LiveFinding struct {
+	Title         string
+	Severity      string
+	Description   string
+	Remediation   string
+	AffectedPorts []int
+	ProcessName   string
+	Evidence      string
+	FirstDetected time.Time
+	LastDetected  time.Time
+}
+
+// NewLiveAuditReport builds an AuditReport directly from live collection data,
+// without needing a database. Anomalies are mapped to findings using the same
+// severity weights and formatting as the database path.
+func NewLiveAuditReport(src LiveSnapshotSource) *AuditReport {
+	findings := make([]Finding, 0, len(src.Findings))
+	riskScore := 0.0
+	criticalCount := 0
+	highCount := 0
+	for i, f := range src.Findings {
+		finding := Finding{
+			ID:            fmt.Sprintf("F-%d", i+1),
+			Title:         f.Title,
+			Severity:      f.Severity,
+			Description:   f.Description,
+			Remediation:   f.Remediation,
+			AffectedPorts: f.AffectedPorts,
+			ProcessName:   f.ProcessName,
+			Evidence:      f.Evidence,
+			FirstDetected: f.FirstDetected,
+			LastDetected:  f.LastDetected,
+		}
+		if f.LastDetected.IsZero() {
+			finding.LastDetected = time.Now()
+		}
+		if f.FirstDetected.IsZero() {
+			finding.FirstDetected = finding.LastDetected
+		}
+		findings = append(findings, finding)
+
+		if weight, ok := severityWeight[f.Severity]; ok {
+			riskScore += weight
+		}
+		switch f.Severity {
+		case "critical":
+			criticalCount++
+		case "high":
+			highCount++
+		}
+	}
+	riskScore = min(10.0, riskScore)
+
+	hostname := src.Hostname
+	if hostname == "" {
+		hostname = src.HostID
+	}
+
+	execSummary := fmt.Sprintf(
+		"Security assessment of %s conducted on %s identified %d security finding(s) requiring attention. "+
+			"Overall risk score: %.1f/10.0. The system has %d listening socket(s) and %d process(es) under monitoring. "+
+			"Immediate action required for %d critical finding(s).",
+		hostname,
+		time.Now().Format("2006-01-02"),
+		len(findings),
+		riskScore,
+		src.TotalSockets,
+		src.TotalProcesses,
+		criticalCount,
+	)
+
+	recommendations := []string{
+		"Implement a centralized configuration management system to track all approved processes and ports.",
+		"Deploy automated alerting for unauthorized process execution and port binding changes.",
+		"Conduct regular security audits (monthly) to identify shadow endpoints and unauthorized services.",
+		"Establish a formal process for approving new services and ports before deployment.",
+		"Implement network segmentation to restrict access to sensitive ports.",
+	}
+	if criticalCount > 0 {
+		recommendations = append(recommendations, "URGENT: Address all critical findings immediately before proceeding with other tasks.")
+	}
+	if highCount > 0 {
+		recommendations = append(recommendations, "Review high-severity findings and remediate before the next audit cycle.")
+	}
+
+	return &AuditReport{
+		HostID:          src.HostID,
+		Hostname:        hostname,
+		ReportDate:      time.Now(),
+		ExecSummary:     execSummary,
+		Findings:        findings,
+		Recommendations: recommendations,
+		ComplianceStatus: map[string]bool{
+			"CIS":  riskScore < 3.0,
+			"NIST": riskScore < 5.0,
+			"PCI":  criticalCount == 0,
+		},
+		RiskScore:      riskScore,
+		TotalSockets:   src.TotalSockets,
+		TotalProcesses: src.TotalProcesses,
+		ScanPeriod:     "live snapshot",
+		FindingsCount:  len(findings),
+	}
 }
 
 // Helper functions

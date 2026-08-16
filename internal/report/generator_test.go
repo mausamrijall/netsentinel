@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 )
@@ -116,6 +117,99 @@ func TestGenerateJSONRoundTrips(t *testing.T) {
 	}
 	if back.RiskScore != 7.5 {
 		t.Errorf("risk score = %v, want 7.5", back.RiskScore)
+	}
+}
+
+func TestGenerateCSVWritesFile(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "audit.csv")
+
+	if err := sampleReport().GenerateCSV(path); err != nil {
+		t.Fatalf("GenerateCSV: %v", err)
+	}
+
+	data, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatalf("read output: %v", err)
+	}
+	content := string(data)
+	if !strings.Contains(content, "Shadow Endpoint on Port 9200") {
+		t.Errorf("CSV missing finding title")
+	}
+	if !strings.Contains(content, "finding,") {
+		t.Errorf("CSV missing findings section")
+	}
+	if !strings.Contains(content, "recommendation,") {
+		t.Errorf("CSV missing recommendations section")
+	}
+	if !strings.Contains(content, "compliance,") {
+		t.Errorf("CSV missing compliance section")
+	}
+}
+
+func TestNewLiveAuditReport(t *testing.T) {
+	now := time.Now()
+	r := NewLiveAuditReport(LiveSnapshotSource{
+		HostID:         "host-live",
+		Hostname:       "live.example.com",
+		TotalSockets:   12,
+		TotalProcesses: 88,
+		Findings: []LiveFinding{
+			{
+				Title:         "Shadow Endpoint on Port 9200",
+				Severity:      "critical",
+				Description:   "elasticsearch listening on undeclared port.",
+				Remediation:   "Declare the port or stop the process.",
+				AffectedPorts: []int{9200},
+				ProcessName:   "elasticsearch",
+				Evidence:      "0.0.0.0:9200 LISTEN pid=4092",
+				FirstDetected: now.Add(-time.Hour),
+				LastDetected:  now,
+			},
+			{
+				Title:         "Wildcard Binding on Port 6379",
+				Severity:      "high",
+				Description:   "redis-server bound to 0.0.0.0.",
+				Remediation:   "Bind to 127.0.0.1.",
+				AffectedPorts: []int{6379},
+				ProcessName:   "redis-server",
+				Evidence:      "0.0.0.0:6379 LISTEN pid=2210",
+			},
+		},
+	})
+
+	if r.Hostname != "live.example.com" {
+		t.Errorf("hostname = %q, want live.example.com", r.Hostname)
+	}
+	if r.FindingsCount != 2 {
+		t.Errorf("findings count = %d, want 2", r.FindingsCount)
+	}
+	// critical (3.0) + high (2.0) = 5.0
+	if r.RiskScore != 5.0 {
+		t.Errorf("risk score = %v, want 5.0", r.RiskScore)
+	}
+	if r.TotalSockets != 12 || r.TotalProcesses != 88 {
+		t.Errorf("totals = %d/%d, want 12/88", r.TotalSockets, r.TotalProcesses)
+	}
+	if r.ScanPeriod != "live snapshot" {
+		t.Errorf("scan period = %q, want live snapshot", r.ScanPeriod)
+	}
+	if r.ComplianceStatus["NIST"] {
+		t.Error("expected NIST non-compliant for risk 5.0 (requires < 5.0)")
+	}
+	if r.ComplianceStatus["CIS"] {
+		t.Error("expected CIS non-compliant for risk 5.0")
+	}
+	if r.ComplianceStatus["PCI"] {
+		t.Error("expected PCI non-compliant with a critical finding")
+	}
+	if len(r.Findings) != 2 {
+		t.Fatalf("findings = %d, want 2", len(r.Findings))
+	}
+	if r.Findings[1].LastDetected.IsZero() {
+		t.Error("expected zero LastDetected to be backfilled")
+	}
+	if r.Findings[1].FirstDetected.IsZero() {
+		t.Error("expected FirstDetected to be backfilled")
 	}
 }
 

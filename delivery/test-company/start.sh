@@ -221,6 +221,7 @@ install_netsentinel() {
 agent:
   verbose: false
   hostname: auto
+  mode: passive
 
 collector:
   interval: 30s
@@ -230,6 +231,9 @@ detection:
   anomaly_engine: enabled
   docker_protection: enabled
   privilege_watch: enabled
+
+remediation:
+  mode: dry_run
 
 export:
   json: enabled
@@ -514,6 +518,18 @@ open_dashboard() {
 # Export & Reports
 ###############################################################################
 
+# Resolve the agent binary: prefer installed path, fall back to the package's
+# netsentinel-agent-linux-amd64 in the same directory as this script.
+resolve_binary() {
+    if [[ -x "$BINARY" ]]; then
+        echo "$BINARY"
+    elif [[ -x "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/netsentinel-agent-linux-amd64" ]]; then
+        echo "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/netsentinel-agent-linux-amd64"
+    else
+        echo ""
+    fi
+}
+
 export_menu() {
     clear
     log_header "Export & Reports"
@@ -547,46 +563,30 @@ generate_pdf_report() {
     read -p "Date range (days back) [1-30]: " days
     days=${days:-7}
 
+    local bin
+    bin=$(resolve_binary)
+    if [[ -z "$bin" ]]; then
+        log_error "NetSentinel binary not found"
+        log_info "Install it first (./start.sh --install) or place netsentinel-agent-linux-amd64 next to this script"
+        pause_menu
+        return 1
+    fi
+
     log_info "Generating PDF report..."
     log_info "Title: $title"
     log_info "Period: Last $days days"
 
-    # Simulate PDF generation
+    # Real report generation from the live-collected snapshot
     local output="/tmp/netsentinel-report-$(date +%Y%m%d-%H%M%S).pdf"
 
-    cat > "$output" << 'EOF'
-%PDF-1.4
-1 0 obj<</Type/Catalog/Pages 2 0 R>>endobj
-2 0 obj<</Type/Pages/Kids[3 0 R]/Count 1>>endobj
-3 0 obj<</Type/Page/Parent 2 0 R/Resources 4 0 R/MediaBox[0 0 612 792]/Contents 5 0 R>>endobj
-4 0 obj<</Font<</F1 6 0 R>>>>endobj
-5 0 obj<</Length 100>>stream
-BT
-/F1 12 Tf
-100 700 Td
-(NetSentinel Audit Report - Generated) Tj
-ET
-endstream endobj
-6 0 obj<</Type/Font/Subtype/Type1/BaseFont/Helvetica>>endobj
-xref
-0 7
-0000000000 65535 f
-0000000009 00000 n
-0000000058 00000 n
-0000000115 00000 n
-0000000214 00000 n
-0000000276 00000 n
-0000000438 00000 n
-trailer<</Size 7/Root 1 0 R>>
-startxref
-540
-%%EOF
-EOF
-
-    log_success "Report generated: $output"
-    echo -e "  ${CYAN}File: $output${NC}"
-    echo -e "  ${CYAN}Size: $(du -h "$output" | cut -f1)${NC}"
-    echo ""
+    if "$bin" export --format pdf --output "$output"; then
+        log_success "Report generated: $output"
+        echo -e "  ${CYAN}File: $output${NC}"
+        echo -e "  ${CYAN}Size: $(du -h "$output" | cut -f1)${NC}"
+        echo ""
+    else
+        log_error "Report generation failed"
+    fi
 
     pause_menu
 }
@@ -594,35 +594,25 @@ EOF
 export_json() {
     log_section "Export JSON Snapshots"
 
+    local bin
+    bin=$(resolve_binary)
+    if [[ -z "$bin" ]]; then
+        log_error "NetSentinel binary not found"
+        pause_menu
+        return 1
+    fi
+
     local output="/tmp/netsentinel-snapshots-$(date +%Y%m%d-%H%M%S).json"
 
-    log_info "Exporting snapshots to JSON..."
+    log_info "Exporting live snapshot to JSON..."
 
-    cat > "$output" << 'EOF'
-{
-  "export_date": "2026-08-02T11:34:40Z",
-  "snapshots": [
-    {
-      "timestamp": 1722579280,
-      "host_id": "test-company",
-      "sockets": [
-        {
-          "protocol": "tcp",
-          "local_addr": "0.0.0.0",
-          "local_port": 22,
-          "state": "LISTEN"
-        }
-      ],
-      "processes": 42,
-      "anomalies": 0
-    }
-  ]
-}
-EOF
-
-    log_success "Snapshots exported: $output"
-    echo -e "  ${CYAN}File: $output${NC}"
-    echo ""
+    if "$bin" export --format json --output "$output"; then
+        log_success "Snapshots exported: $output"
+        echo -e "  ${CYAN}File: $output${NC}"
+        echo ""
+    else
+        log_error "JSON export failed"
+    fi
 
     pause_menu
 }
@@ -630,20 +620,25 @@ EOF
 export_csv() {
     log_section "Export CSV Data"
 
+    local bin
+    bin=$(resolve_binary)
+    if [[ -z "$bin" ]]; then
+        log_error "NetSentinel binary not found"
+        pause_menu
+        return 1
+    fi
+
     local output="/tmp/netsentinel-data-$(date +%Y%m%d-%H%M%S).csv"
 
-    log_info "Exporting data to CSV..."
+    log_info "Exporting live data to CSV..."
 
-    cat > "$output" << 'EOF'
-timestamp,protocol,address,port,state,process_name,pid,anomaly_type
-2026-08-02T11:34:40Z,tcp,0.0.0.0,22,LISTEN,sshd,1234,none
-2026-08-02T11:34:41Z,tcp,127.0.0.1,3000,LISTEN,dashboard,5678,none
-2026-08-02T11:34:42Z,unix,/var/run/docker.sock,0,LISTEN,dockerd,9012,none
-EOF
-
-    log_success "Data exported: $output"
-    echo -e "  ${CYAN}File: $output${NC}"
-    echo ""
+    if "$bin" export --format csv --output "$output"; then
+        log_success "Data exported: $output"
+        echo -e "  ${CYAN}File: $output${NC}"
+        echo ""
+    else
+        log_error "CSV export failed"
+    fi
 
     pause_menu
 }
@@ -866,6 +861,7 @@ edit_config() {
 agent:
   verbose: false
   hostname: auto
+  mode: passive
 
 collector:
   interval: 30s
@@ -875,6 +871,9 @@ detection:
   anomaly_engine: enabled
   docker_protection: enabled
   privilege_watch: enabled
+
+remediation:
+  mode: dry_run
 
 export:
   json: enabled
@@ -914,6 +913,7 @@ reset_config() {
 agent:
   verbose: false
   hostname: auto
+  mode: passive
 
 collector:
   interval: 30s
@@ -923,6 +923,9 @@ detection:
   anomaly_engine: enabled
   docker_protection: enabled
   privilege_watch: enabled
+
+remediation:
+  mode: dry_run
 
 export:
   json: enabled
@@ -950,22 +953,30 @@ advanced_config() {
     echo -e "${WHITE}Common Advanced Settings:${NC}"
     echo ""
     echo -e "${CYAN}1. Collection Interval:${NC}"
-    echo "   collector:"
+    echo "   agent:"
     echo "     interval: 30s              # How often to collect data"
     echo ""
-    echo -e "${CYAN}2. Anomaly Detection:${NC}"
+    echo -e "${CYAN}2. Operating Mode (passive/active):${NC}"
+    echo "   agent:"
+    echo "     mode: passive              # passive = monitor + report only"
+    echo "     mode: active               # active  = monitor + auto-remediate"
+    echo "   remediation:"
+    echo "     mode: dry_run              # dry_run = simulate actions, log only"
+    echo "     mode: enforce              # enforce = actually block/kill"
+    echo ""
+    echo -e "${CYAN}3. Anomaly Detection:${NC}"
     echo "   detection:"
     echo "     anomaly_engine: enabled    # Enable/disable anomaly detection"
     echo "     docker_protection: enabled # Monitor Docker socket access"
     echo "     privilege_watch: enabled   # Detect privilege escalation"
     echo ""
-    echo -e "${CYAN}3. Export Formats:${NC}"
+    echo -e "${CYAN}4. Export Formats:${NC}"
     echo "   export:"
     echo "     json: enabled              # Export to JSON"
     echo "     csv: enabled               # Export to CSV"
     echo "     siem_webhook: https://...  # Send to SIEM"
     echo ""
-    echo -e "${CYAN}4. Dashboard:${NC}"
+    echo -e "${CYAN}5. Dashboard:${NC}"
     echo "   dashboard:"
     echo "     port: 3000                 # Dashboard port"
     echo "     auth_enabled: false        # Enable authentication"

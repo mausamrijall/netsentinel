@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"encoding/json"
 	"flag"
 	"fmt"
@@ -13,6 +14,8 @@ import (
 	"strings"
 	"time"
 
+	"netsentinel/internal/collector"
+	"netsentinel/internal/inspector"
 	"netsentinel/internal/report"
 )
 
@@ -103,13 +106,13 @@ Agent: /opt/netsentinel/agent or /var/log/netsentinel/agent.log
 // ============================================================
 
 type PortInfo struct {
-	Port    int    `json:"port"`
+	Port     int    `json:"port"`
 	Protocol string `json:"protocol"`
-	Service string `json:"service"`
-	Process string `json:"process"`
-	PID     int    `json:"pid,omitempty"`
-	Mapped  bool   `json:"mapped"`
-	Status  string `json:"status"`
+	Service  string `json:"service"`
+	Process  string `json:"process"`
+	PID      int    `json:"pid,omitempty"`
+	Mapped   bool   `json:"mapped"`
+	Status   string `json:"status"`
 }
 
 func cmdScan() {
@@ -144,16 +147,16 @@ func scanListeningPorts() []PortInfo {
 
 	// Common ports and their services
 	knownPorts := map[int]string{
-		22:   "sshd",
-		80:   "nginx",
-		443:  "nginx",
-		3000: "nodejs",
-		3306: "mysql",
-		5432: "postgres",
-		6379: "redis",
-		8080: "netsentinel",
-		8443: "https",
-		9200: "elasticsearch",
+		22:    "sshd",
+		80:    "nginx",
+		443:   "nginx",
+		3000:  "nodejs",
+		3306:  "mysql",
+		5432:  "postgres",
+		6379:  "redis",
+		8080:  "netsentinel",
+		8443:  "https",
+		9200:  "elasticsearch",
 		27017: "mongodb",
 	}
 
@@ -372,16 +375,74 @@ type AuditData struct {
 }
 
 func fetchAuditData(hostID string) AuditData {
-	// In real implementation, fetch from API
+	hostname := getHostname()
+
+	// Collect live socket + process data instead of hardcoded placeholders.
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+
+	socketCollector := collector.NewSocketCollector()
+	processCollector := collector.NewProcessCollector()
+
+	tcpSockets, _ := socketCollector.CollectTCP(ctx)
+	udpSockets, _ := socketCollector.CollectUDP(ctx)
+	tcp6Sockets, _ := socketCollector.CollectTCP6(ctx)
+	udp6Sockets, _ := socketCollector.CollectUDP6(ctx)
+	allSockets := append(append(append(tcpSockets, udpSockets...), tcp6Sockets...), udp6Sockets...)
+
+	procs, _, _ := processCollector.CollectAllProcesses(ctx)
+
+	// Evaluate anomalies against the default allowlist and Nginx model.
+	anomalies := evaluateLiveAnomalies(allSockets, procs)
+	riskScore := 0.0
+	for _, a := range anomalies {
+		switch a.Severity {
+		case "critical":
+			riskScore += 3.0
+		case "high":
+			riskScore += 2.0
+		case "medium":
+			riskScore += 1.0
+		case "low":
+			riskScore += 0.5
+		}
+	}
+	if riskScore > 10 {
+		riskScore = 10
+	}
+
 	return AuditData{
 		HostID:         hostID,
-		Hostname:       getHostname(),
+		Hostname:       hostname,
 		Timestamp:      time.Now(),
-		TotalSockets:   42,
-		TotalProcesses: 128,
-		AnomaliesCount: 3,
-		RiskScore:      4.5,
+		TotalSockets:   len(allSockets),
+		TotalProcesses: len(procs),
+		AnomaliesCount: len(anomalies),
+		RiskScore:      riskScore,
 	}
+}
+
+// evaluateLiveAnomalies runs the inspector evaluator against the live snapshot.
+func evaluateLiveAnomalies(sockets []collector.SocketBinding, procs map[uint32]collector.ProcessInfo) []inspector.Anomaly {
+	snap := &collector.SocketSnapshot{
+		HostID:    getHostname(),
+		Timestamp: time.Now().UnixNano(),
+		Sockets:   sockets,
+		Processes: procs,
+	}
+
+	inspectorSvc := inspector.NewNginxInspector(
+		[]string{"/etc/nginx/sites-enabled", "/etc/nginx/conf.d"},
+		"/var/log/nginx/access.log",
+	)
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	if err := inspectorSvc.LoadConfig(ctx); err != nil {
+		return nil
+	}
+
+	evaluator := inspector.NewEvaluator(inspector.DefaultAllowlist())
+	return evaluator.EvaluateSnapshot(snap, inspectorSvc.GetModel())
 }
 
 func generatePDFReport(data AuditData, output string) error {

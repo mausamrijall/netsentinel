@@ -13,6 +13,7 @@ import (
 
 	"netsentinel/internal/collector"
 	"netsentinel/internal/config"
+	"netsentinel/internal/inspector"
 	"netsentinel/internal/license"
 	"netsentinel/internal/telemetry"
 	"netsentinel/pkg/ebpf"
@@ -27,6 +28,13 @@ var (
 )
 
 func main() {
+	// Subcommand dispatch (export, audit, scan, status, version, help) runs
+	// before flag parsing so the delivered binary can generate reports without
+	// a server or database.
+	if dispatchSubcommand() {
+		return
+	}
+
 	// Flag definitions
 	licensePath := flag.String("license", "/etc/netsentinel/license.json",
 		"Path to license file for agent verification")
@@ -202,6 +210,27 @@ func main() {
 	processCollector := collector.NewProcessCollector()
 	deltaTracker := collector.NewDeltaTracker()
 
+	// Inspector evaluator + remediation engine. The Nginx route model is loaded
+	// best-effort; when no Nginx config exists the evaluator still runs its
+	// allowlist and high-risk-port checks against an empty model.
+	inspectorSvc := inspector.NewNginxInspector(
+		[]string{"/etc/nginx/sites-enabled", "/etc/nginx/conf.d"},
+		"/var/log/nginx/access.log",
+	)
+	if err := inspectorSvc.LoadConfig(context.Background()); err != nil {
+		logger.Printf("  ⚠️  Nginx config not available: %v (allowlist checks still active)", err)
+	}
+	evaluator := inspector.NewEvaluator(inspector.DefaultAllowlist())
+	remediationEngine := inspector.NewRemediationEngine(inspector.DefaultAllowlist())
+
+	executionMode := inspector.DRY_RUN
+	if cfg.Agent.Mode == "active" {
+		executionMode = inspector.ENFORCE
+	}
+	remediationEngine.SetExecutionMode(executionMode)
+	logger.Printf("  ✅ mode:            %s", cfg.Agent.Mode)
+	logger.Printf("  ✅ remediation:     %s (actions are %s)", cfg.Remediation.Mode, executionMode)
+
 	var reporter *collector.Reporter
 	if cfg.Telemetry.Enabled {
 		agentClient := telemetry.NewAgentClient(cfg.Telemetry.ServerURL, cfg.Telemetry.APIKey, cfg.Telemetry.Timeout)
@@ -257,6 +286,21 @@ func main() {
 			snap.Hash = deltaTracker.GetLastHash()
 
 			logger.Printf("[CYCLE] sockets=%d processes=%d hash=%s", len(allSockets), len(procMap), snap.Hash[:12])
+
+			// Inspector evaluation: detect anomalies against the Nginx model and
+			// allowlist, then (in active mode) execute remediation actions.
+			anomalies := evaluator.EvaluateSnapshot(snap, inspectorSvc.GetModel())
+			if len(anomalies) > 0 {
+				for i := range anomalies {
+					a := &anomalies[i]
+					logger.Printf("[ANOMALY] %s severity=%s port=%d process=%q evidence=%q",
+						a.Type, a.Severity, a.Port, a.Process.Comm, a.Socket.State)
+					result := remediationEngine.ExecuteAction(ctx, a)
+					if result != nil && !result.Success {
+						logger.Printf("[REMEDIATE] failed action=%s message=%q", result.Action, result.Message)
+					}
+				}
+			}
 
 			if reporter != nil {
 				if err := reporter.ReportSnapshot(ctx, lic.CompanyID, snap); err != nil {
