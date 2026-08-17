@@ -13,7 +13,7 @@
 - ✅ Real-time Monitoring & Logs
 - ✅ Dashboard Access
 - ✅ License Management & Renewal
-- ✅ Configuration Management
+- ✅ Configuration Management (including Passive/Active execution mode)
 - ✅ Data Export (PDF, JSON, CSV, SIEM)
 - ✅ Troubleshooting & Diagnostics
 
@@ -123,6 +123,7 @@ sudo ./start.sh --status
 ✓ Service: RUNNING
   PID: 12345
   Memory: 42MB
+  Mode: passive
 ✓ API Port (8080): LISTENING
 ✓ Dashboard Port (3000): LISTENING
 ```
@@ -239,6 +240,8 @@ sudo ./start.sh
 → Select Option 8: Export & Reports
 ```
 
+Reports are generated **locally by the agent binary** from a live snapshot — no server or database connection is required, so exports work on every installed agent.
+
 **Sub-options:**
 
 #### Generate PDF Audit Report
@@ -350,6 +353,8 @@ Shows current settings in:
 agent:
   verbose: false
   hostname: auto
+  mode: passive          # passive = monitor + report only
+                         # active  = monitor + auto-remediate
 
 collector:
   interval: 30s
@@ -359,14 +364,43 @@ detection:
   anomaly_engine: enabled
   docker_protection: enabled
 
+remediation:
+  mode: dry_run          # dry_run = simulate actions, log only
+                         # enforce = actually block/kill
+
 export:
   json: enabled
   csv: enabled
 ```
 
+#### Set Operating Mode (passive / active)
+Controls whether the agent only **monitors** or also **remediates** anomalies:
+
+| Mode    | Behavior |
+|---------|----------|
+| `passive` | Monitor + report only. Anomalies are detected and logged; remediation actions are simulated (dry-run). **Recommended default.** |
+| `active`  | Monitor AND remediate. Detected anomalies trigger enforcement actions (block, kill, quarantine). |
+
+> ⚠️ **Warning:** Active mode executes enforcement actions. Review the allowlist and high-risk port rules before switching to `active`.
+
+To change modes:
+```bash
+sudo ./start.sh
+→ Option 10: Configuration
+→ Option 5: Set Agent Mode (passive/active)
+→ Enter passive or active
+```
+
+The agent restarts automatically with the new mode. You can verify the change with:
+```bash
+sudo ./start.sh
+→ Option 2: Status & Health   # shows Mode
+```
+
 #### Edit Configuration
 Opens editor (nano/vim) to modify:
 - Collection interval
+- Operating mode (passive/active)
 - Anomaly detection sensitivity
 - Export formats
 - Dashboard port
@@ -381,6 +415,7 @@ After save:
 Restores:
 - Default collection intervals
 - All detection enabled
+- Passive operating mode
 - Standard ports
 - Basic export formats
 
@@ -401,6 +436,12 @@ collector:
 # Aggressive detection
 detection:
   anomaly_score_threshold: 50
+
+# Enable auto-remediation
+agent:
+  mode: active
+remediation:
+  mode: enforce
 
 # Export to Splunk
 export:
@@ -537,6 +578,26 @@ sudo ./start.sh
 # 4. Service auto-restarts with new config
 # 5. Verify changes
 sudo ./start.sh --status
+```
+
+### Enable Auto-Remediation (Active Mode)
+
+```bash
+# 1. Review allowlist and high-risk port rules first
+sudo ./start.sh
+→ Option 10: Configuration
+→ Option 5: Set Agent Mode (passive/active)
+→ Enter: active
+
+# 2. Verify mode took effect
+sudo ./start.sh --status
+→ Mode: active
+
+# 3. Optionally enforce remediation actions in agent.yaml:
+#    agent:
+#      mode: active
+#    remediation:
+#      mode: enforce
 ```
 
 ### Generate Compliance Report
@@ -728,6 +789,28 @@ sudo ufw allow 3000/tcp
 sudo iptables -A INPUT -p tcp --dport 3000 -j ACCEPT
 ```
 
+### Report export fails (PDF/CSV/JSON)
+
+**Possible causes:**
+- Agent binary not installed
+- Running an older version of `start.sh`
+
+**Solution:**
+```bash
+# Reports are generated locally by the agent binary — no server needed.
+# Verify the binary exists and is executable:
+ls -l /opt/netsentinel/agent
+
+# If missing, reinstall:
+sudo ./start.sh --install
+
+# Then retry the export:
+sudo ./start.sh
+→ Option 8: Export & Reports
+```
+
+> Exports use the `export --format pdf|json|csv` subcommand of the agent binary directly. Older binaries (pre-2.0.1) do not support these subcommands — reinstall with the current version.
+
 ### High memory usage
 
 **Investigate:**
@@ -767,22 +850,25 @@ This control center is part of NetSentinel and follows the same licensing terms 
 To update NetSentinel:
 
 ```bash
-# 1. Download new binary
-# 2. Stop service
+# 1. Check current version
+/opt/netsentinel/agent version
+
+# 2. Download new binary
+# 3. Stop service
 sudo systemctl stop netsentinel
 
-# 3. Replace binary
+# 4. Replace binary
 sudo cp new-netsentinel-agent /opt/netsentinel/agent
 sudo chmod +x /opt/netsentinel/agent
 
-# 4. Start service
+# 5. Start service
 sudo systemctl start netsentinel
 
-# 5. Verify
+# 6. Verify
 sudo ./start.sh --status
 ```
 
 ---
 
-**Last Updated:** August 2, 2026  
-**Version:** 1.0.0
+**Last Updated:** August 17, 2026  
+**Version:** 2.0.2-beta

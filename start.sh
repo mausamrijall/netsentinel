@@ -1241,6 +1241,7 @@ KEY FEATURES:
   ✓ Process behavior analysis
   ✓ Socket access tracking
   ✓ Anomaly flagging & alerts
+  ✓ Passive/Active mode (Option 10 → Set Agent Mode)
 
 TROUBLESHOOTING:
   Problem: Agent won't start

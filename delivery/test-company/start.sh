@@ -819,15 +819,17 @@ config_menu() {
     echo -e "${GREEN}2.${NC}  Edit Configuration"
     echo -e "${GREEN}3.${NC}  Reset to Defaults"
     echo -e "${GREEN}4.${NC}  View Advanced Settings"
+    echo -e "${GREEN}5.${NC}  Set Agent Mode (passive/active)"
     echo -e "${RED}0.${NC}  Back to Main Menu"
     echo ""
-    read -p "Enter choice [0-4]: " config_choice
+    read -p "Enter choice [0-5]: " config_choice
 
     case $config_choice in
         1) view_config ;;
         2) edit_config ;;
         3) reset_config ;;
         4) advanced_config ;;
+        5) set_agent_mode ;;
         0) return ;;
         *) log_error "Invalid choice"; pause_menu ;;
     esac
@@ -943,6 +945,83 @@ EOF
         sleep 2
         log_success "Service restarted"
     fi
+
+    pause_menu
+}
+
+set_agent_mode() {
+    log_section "Set Agent Operating Mode"
+
+    check_root || return 1
+
+    mkdir -p "$CONFIG_DIR"
+    if [[ ! -f "$CONFIG_FILE" ]]; then
+        cat > "$CONFIG_FILE" << 'EOF'
+agent:
+  verbose: false
+  hostname: auto
+  mode: passive
+
+collector:
+  interval: 30s
+  snapshot_buffer: 100
+
+detection:
+  anomaly_engine: enabled
+  docker_protection: enabled
+  privilege_watch: enabled
+
+remediation:
+  mode: dry_run
+
+export:
+  json: enabled
+  csv: enabled
+
+dashboard:
+  port: 3000
+  auth_enabled: false
+EOF
+    fi
+
+    local current
+    current=$(grep -E '^\s*mode:' "$CONFIG_FILE" | head -1 | awk '{print $2}')
+    [ -z "$current" ] && current="passive"
+
+    echo -e "${WHITE}Current mode: ${BOLD}$current${NC}"
+    echo ""
+    echo -e "${CYAN}passive${NC}  - Monitor and report only (recommended)."
+    echo "             Anomalies are logged; remediation actions are dry-run."
+    echo -e "${CYAN}active${NC}   - Monitor AND remediate."
+    echo "             Anomalies trigger enforcement actions (block, kill, quarantine)."
+    echo ""
+    log_warning "Active mode enforces actions. Ensure the allowlist is correct first."
+    echo ""
+
+    read -p "Enter mode [passive/active] (Q to cancel): " new_mode
+    case "$new_mode" in
+        passive|active)
+            # Replace the first mode: line (agent.mode) with the new value.
+            sed -i "0,/^\s*mode:/s/\s*mode:.*/  mode: $new_mode/" "$CONFIG_FILE"
+            log_success "Mode set to: $new_mode"
+            log_info "Restarting service to apply changes..."
+            if check_systemd; then
+                systemctl restart "$SERVICE_NAME"
+                sleep 2
+                log_success "Service restarted"
+            else
+                log_warning "systemd not detected — restart the agent manually"
+            fi
+            ;;
+        Q|q)
+            return
+            ;;
+        *)
+            log_error "Invalid mode. Use 'passive' or 'active'."
+            sleep 1
+            set_agent_mode
+            ;;
+    esac
 
     pause_menu
 }
@@ -1288,11 +1367,13 @@ show_help() {
 ⚙️ CONFIGURATION
   sudo nano /etc/netsentinel/agent.yaml
   sudo systemctl restart netsentinel
+  • Set Mode: ./start.sh (→ Configuration → Set Agent Mode)
 
 📄 EXPORT DATA
-  • PDF Reports: via Dashboard or ./start.sh menu
+  • PDF Reports: ./start.sh (→ Export & Reports → PDF)
   • JSON Export: ./start.sh (→ Export → JSON)
   • CSV Export: ./start.sh (→ Export → CSV)
+  • Generated locally by the agent binary — no server required
 
 📋 LOGS & DEBUG
   journalctl -u netsentinel -n 50
