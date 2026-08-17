@@ -19,7 +19,7 @@ NC='\033[0m' # No Color
 LICENSE_FILE="${LICENSE_FILE:-./LICENSE.json}"
 AGENT_LOG="${AGENT_LOG:-/var/log/netsentinel/agent.log}"
 SERVICE_NAME="netsentinel"
-VERSION="2.0.0-beta"
+VERSION="2.0.2-beta"
 
 # Auto-detect architecture
 detect_arch() {
@@ -177,6 +177,9 @@ write_default_config() {
 agent:
   verbose: false
   hostname: auto
+  # mode: passive (monitor + report only) or active (monitor + remediate).
+  # Defaults to passive; switch to active only after reviewing allowlists.
+  mode: passive
 
 collector:
   interval: 30s
@@ -188,6 +191,7 @@ detection:
   privilege_watch: enabled
 
 # Remediation defaults to dry_run: actions are logged, never executed.
+# active mode switches the engine to enforce.
 remediation:
   mode: dry_run
 
@@ -485,6 +489,13 @@ do_status() {
 
   PID=$(systemctl show -p MainPID --value $SERVICE_NAME 2>/dev/null || echo "N/A")
   echo "│ PID: $PID                                             │"
+
+  # Execution mode (agent.mode in agent.yaml)
+  local AGENT_MODE
+  if [ -f "$CONFIG_DIR/agent.yaml" ]; then
+    AGENT_MODE=$(grep -E '^\s*mode:' "$CONFIG_DIR/agent.yaml" | head -1 | awk '{print $2}')
+  fi
+  echo "│ Mode: ${AGENT_MODE:-passive}                                          │"
   echo "└─────────────────────────────────────────────────────────┘"
 
   # API Connectivity
@@ -843,6 +854,18 @@ ENVEOF
 # 8. REPORTS & EXPORTS
 # ============================================================
 
+# Resolve the agent binary: prefer the installed copy, fall back to the
+# package's binary next to this script.
+resolve_binary() {
+  if [ -x "$AGENT_DEST" ]; then
+    echo "$AGENT_DEST"
+  elif [ -x "$AGENT_BIN" ]; then
+    echo "$AGENT_BIN"
+  else
+    echo ""
+  fi
+}
+
 do_reports() {
   print_header
   echo "📄 Export & Reports"
@@ -891,28 +914,28 @@ do_pdf_report() {
   echo "📄 Generating PDF Report..."
   echo ""
   
+  local bin
+  bin=$(resolve_binary)
+  if [ -z "$bin" ]; then
+    echo "❌ Agent binary not found"
+    echo "   Install it first (option 1) or place netsentinel-agent-linux-amd64 next to this script"
+    echo ""
+    read -p "Press Enter to continue..."
+    return 1
+  fi
+  
   REPORT_FILE="netsentinel-report-$(date +%Y%m%d-%H%M%S).pdf"
   
   echo "Report details:"
-  echo "  • Agent status: RUNNING"
-  echo "  • License: VALID"
+  echo "  • Generating from live snapshot"
   echo "  • Generated: $(date)"
   echo ""
   
-  # Call API to generate PDF
-  curl -s -X POST "$API_URL/api/v1/reports/generate" \
-    -H "Content-Type: application/json" \
-    -d '{"format":"pdf","type":"security"}' \
-    -o "$REPORT_FILE" 2>/dev/null
-  
-  if [ -f "$REPORT_FILE" ]; then
+  if "$bin" export --format pdf --output "$REPORT_FILE"; then
     SIZE=$(du -h "$REPORT_FILE" | cut -f1)
     echo "✅ Report generated: $REPORT_FILE ($SIZE)"
   else
-    echo "⚠️  Using dashboard to generate PDF:"
-    echo "   1. Open $DASHBOARD_URL"
-    echo "   2. Click 'Reports' → 'Generate PDF'"
-    echo "   3. Select date range and download"
+    echo "❌ Report generation failed"
   fi
   
   echo ""
@@ -924,19 +947,24 @@ do_csv_export() {
   echo "📊 Exporting Process Snapshot (CSV)..."
   echo ""
   
+  local bin
+  bin=$(resolve_binary)
+  if [ -z "$bin" ]; then
+    echo "❌ Agent binary not found"
+    echo "   Install it first (option 1) or place netsentinel-agent-linux-amd64 next to this script"
+    echo ""
+    read -p "Press Enter to continue..."
+    return 1
+  fi
+  
   SNAPSHOT_FILE="processes-$(date +%Y%m%d-%H%M%S).csv"
   
-  # Call API to get snapshot
-  curl -s "$API_URL/api/v1/snapshots/current" | \
-    jq -r '.processes[] | [.pid, .name, .user, .cpu, .memory, .state] | @csv' \
-    > "$SNAPSHOT_FILE" 2>/dev/null
-  
-  if [ -f "$SNAPSHOT_FILE" ]; then
+  if "$bin" export --format csv --output "$SNAPSHOT_FILE"; then
     COUNT=$(wc -l < "$SNAPSHOT_FILE")
     echo "✅ Snapshot exported: $SNAPSHOT_FILE"
-    echo "   Total processes: $((COUNT - 1))"
+    echo "   Total rows: $((COUNT - 1))"
   else
-    echo "⚠️  Could not generate CSV. Use dashboard instead."
+    echo "❌ Could not generate CSV export"
   fi
   
   echo ""
@@ -948,16 +976,23 @@ do_json_export() {
   echo "📦 Exporting JSON Archive..."
   echo ""
   
+  local bin
+  bin=$(resolve_binary)
+  if [ -z "$bin" ]; then
+    echo "❌ Agent binary not found"
+    echo "   Install it first (option 1) or place netsentinel-agent-linux-amd64 next to this script"
+    echo ""
+    read -p "Press Enter to continue..."
+    return 1
+  fi
+  
   ARCHIVE_FILE="netsentinel-archive-$(date +%Y%m%d-%H%M%S).json"
   
-  curl -s "$API_URL/api/v1/exports/json" \
-    -o "$ARCHIVE_FILE" 2>/dev/null
-  
-  if [ -f "$ARCHIVE_FILE" ]; then
+  if "$bin" export --format json --output "$ARCHIVE_FILE"; then
     SIZE=$(du -h "$ARCHIVE_FILE" | cut -f1)
     echo "✅ Archive exported: $ARCHIVE_FILE ($SIZE)"
   else
-    echo "⚠️  Could not generate JSON export"
+    echo "❌ Could not generate JSON export"
   fi
   
   echo ""
@@ -1025,15 +1060,85 @@ do_config() {
     write_default_config
   fi
 
-  echo "Configuration file: $CONFIG_FILE"
-  echo ""
-  echo "To edit, run:"
-  echo "  sudo nano $CONFIG_FILE"
-  echo ""
-  echo "Then restart agent:"
-  echo "  sudo systemctl restart $SERVICE_NAME"
+  cat << 'EOF'
+SELECT CONFIG ACTION:
+
+  1. Set Agent Mode (passive/active)
+  2. Edit Configuration File
+  Q. Back to main menu
+
+EOF
+  printf "Enter choice [1-2, Q]: "
+  read config_choice
+
+  case $config_choice in
+    1)
+      do_set_mode
+      ;;
+    2)
+      echo ""
+      echo "Opening editor (exit with Ctrl+X when using nano)..."
+      sudo nano "$CONFIG_FILE"
+      echo "✅ Configuration saved"
+      echo "Restarting agent to apply changes..."
+      sudo systemctl restart $SERVICE_NAME 2>/dev/null || true
+      sleep 2
+      echo "✅ Agent restarted with new configuration"
+      ;;
+    Q|q)
+      return
+      ;;
+    *)
+      echo "Invalid choice"
+      sleep 1
+      do_config
+      ;;
+  esac
+
   echo ""
   read -p "Press Enter to continue..."
+}
+
+# Set agent.mode (passive/active) in agent.yaml and restart the service.
+do_set_mode() {
+  print_header
+  echo "⚙️  Agent Execution Mode"
+  echo ""
+
+  local current
+  current=$(grep -E '^\s*mode:' "$CONFIG_FILE" | head -1 | awk '{print $2}')
+  [ -z "$current" ] && current="passive"
+
+  echo "Current mode: $current"
+  echo ""
+  echo "  passive  - Monitor and report only (recommended)."
+  echo "             Anomalies are logged; remediation actions are dry-run."
+  echo "  active   - Monitor AND remediate."
+  echo "             Anomalies trigger enforcement actions (block, kill, quarantine)."
+  echo ""
+  echo "⚠️  Active mode enforces actions. Ensure the allowlist is correct first."
+  echo ""
+
+  read -p "Enter mode [passive/active] (Q to cancel): " new_mode
+  case "$new_mode" in
+    passive|active)
+      # Replace the first mode: line (agent.mode) with the new value.
+      sudo sed -i "0,/^\s*mode:/s/\s*mode:.*/  mode: $new_mode/" "$CONFIG_FILE"
+      echo "✅ Mode set to: $new_mode"
+      echo "Restarting agent to apply changes..."
+      sudo systemctl restart $SERVICE_NAME 2>/dev/null || true
+      sleep 2
+      echo "✅ Agent restarted"
+      ;;
+    Q|q)
+      return
+      ;;
+    *)
+      echo "❌ Invalid mode. Use 'passive' or 'active'."
+      sleep 1
+      do_set_mode
+      ;;
+  esac
 }
 
 # ============================================================

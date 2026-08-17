@@ -20,7 +20,7 @@ import (
 )
 
 const (
-	Version = "1.0.0"
+	Version = "2.0.2-beta"
 	AppName = "netsentinel"
 )
 
@@ -163,18 +163,22 @@ func scanListeningPorts() []PortInfo {
 	// Get listening ports from netstat/ss
 	listeningPorts := getListeningPorts()
 
-	for port, serviceName := range knownPorts {
-		if listeningPorts[port] {
-			process := guessProcess(port, serviceName)
-			ports = append(ports, PortInfo{
-				Port:     port,
-				Protocol: "tcp",
-				Service:  serviceName,
-				Process:  process,
-				Mapped:   process != "???",
-				Status:   "listening",
-			})
+	// Report every listening port, not just well-known ones. Known ports get a
+	// service name; unknown ones are marked with their numeric port.
+	for port := range listeningPorts {
+		serviceName := knownPorts[port]
+		if serviceName == "" {
+			serviceName = fmt.Sprintf("port-%d", port)
 		}
+		process := guessProcess(port, serviceName)
+		ports = append(ports, PortInfo{
+			Port:     port,
+			Protocol: "tcp",
+			Service:  serviceName,
+			Process:  process,
+			Mapped:   process != "???",
+			Status:   "listening",
+		})
 	}
 
 	sort.Slice(ports, func(i, j int) bool {
