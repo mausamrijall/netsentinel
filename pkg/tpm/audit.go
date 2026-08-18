@@ -153,9 +153,10 @@ func (al *AuditLogger) LogEvent(eventType string, severity int, description, evi
 	al.counterValue++
 	al.stats.EntriesLogged++
 
-	// Periodically flush to disk
+	// Periodically flush to disk. Call flushLocked directly: LogEvent already
+	// holds al.mu (write lock), so a public Flush would deadlock on RLock.
 	if al.stats.EntriesLogged%100 == 0 {
-		if err := al.Flush(); err != nil {
+		if err := al.flushLocked(); err != nil {
 			log.Printf("[Audit] Warning: Flush failed: %v", err)
 		}
 	}
@@ -255,8 +256,13 @@ func (al *AuditLogger) initSoftwareKey() {
 // Flush writes all entries to disk
 func (al *AuditLogger) Flush() error {
 	al.mu.RLock()
+	defer al.mu.RUnlock()
+	return al.flushLocked()
+}
+
+// flushLocked writes all entries to disk. Caller must already hold al.mu.
+func (al *AuditLogger) flushLocked() error {
 	entries := al.entries
-	al.mu.RUnlock()
 
 	if len(entries) == 0 {
 		return nil

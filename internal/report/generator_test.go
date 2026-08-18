@@ -220,3 +220,72 @@ func hasSuffixTrimmed(data []byte, suffix string) bool {
 	}
 	return end >= len(suffix) && string(data[end-len(suffix):end]) == suffix
 }
+
+func BenchmarkGenerateJSON(b *testing.B) {
+	r := sampleReport()
+	b.ReportAllocs()
+	b.ResetTimer()
+	for i := 0; i < b.N; i++ {
+		if _, err := r.GenerateJSON(); err != nil {
+			b.Fatal(err)
+		}
+	}
+}
+
+func BenchmarkGenerateCSV(b *testing.B) {
+	r := sampleReport()
+	path := filepath.Join(b.TempDir(), "audit.csv")
+	b.ReportAllocs()
+	b.ResetTimer()
+	for i := 0; i < b.N; i++ {
+		if err := r.GenerateCSV(path); err != nil {
+			b.Fatal(err)
+		}
+	}
+}
+
+func BenchmarkGeneratePDF(b *testing.B) {
+	r := sampleReport()
+	path := filepath.Join(b.TempDir(), "audit.pdf")
+	b.ReportAllocs()
+	b.ResetTimer()
+	for i := 0; i < b.N; i++ {
+		if err := r.GeneratePDF(path); err != nil {
+			b.Fatal(err)
+		}
+	}
+}
+
+func BenchmarkNewLiveAuditReport(b *testing.B) {
+	now := time.Now()
+	findings := make([]LiveFinding, 0, 50)
+	for i := 0; i < 50; i++ {
+		findings = append(findings, LiveFinding{
+			Title:         "Shadow Endpoint on Port",
+			Severity:      "high",
+			Description:   "Process listening on undeclared port.",
+			Remediation:   "Declare the port or stop the process.",
+			AffectedPorts: []int{8000 + i},
+			ProcessName:   "shadow-svc",
+			Evidence:      "0.0.0.0:PORT LISTEN pid=4092",
+			FirstDetected: now.Add(-time.Hour),
+			LastDetected:  now,
+		})
+	}
+	src := LiveSnapshotSource{
+		HostID:         "host-live",
+		Hostname:       "live.example.com",
+		TotalSockets:   120,
+		TotalProcesses: 880,
+		Findings:       findings,
+	}
+
+	b.ReportAllocs()
+	b.ResetTimer()
+	for i := 0; i < b.N; i++ {
+		r := NewLiveAuditReport(src)
+		if r.FindingsCount != 50 {
+			b.Fatalf("findings count = %d, want 50", r.FindingsCount)
+		}
+	}
+}

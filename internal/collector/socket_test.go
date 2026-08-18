@@ -2,6 +2,7 @@ package collector
 
 import (
 	"context"
+	"os"
 	"testing"
 )
 
@@ -264,5 +265,49 @@ func TestContextCancellation(t *testing.T) {
 
 	if err != context.Canceled {
 		t.Errorf("got error %v, want context.Canceled", err)
+	}
+}
+
+func BenchmarkParseAddrIPv4(b *testing.B) {
+	b.ReportAllocs()
+	for i := 0; i < b.N; i++ {
+		parseAddr("0100007F:1F90", "tcp")
+	}
+}
+
+func BenchmarkParseAddrIPv6(b *testing.B) {
+	b.ReportAllocs()
+	for i := 0; i < b.N; i++ {
+		parseAddr("00000000000000000000000000000001:0050", "tcp6")
+	}
+}
+
+func BenchmarkParseState(b *testing.B) {
+	b.ReportAllocs()
+	for i := 0; i < b.N; i++ {
+		parseState("0A")
+	}
+}
+
+func BenchmarkParseSocketFile(b *testing.B) {
+	sample := "sl  local_address rem_address   st tx_queue rx_queue tr tm->when retrnsmt   uid  timeout inode\n" +
+		"  0: 0100007F:1F90 00000000:0000 0A 00000000:00000000 00:00000000 00000000    33        0 12345 1 0000000000000000 100 0 0 10 0\n" +
+		"  1: 0100007F:1F91 00000000:0000 0A 00000000:00000000 00:00000000 00000000    33        0 12346 1 0000000000000000 100 0 0 10 0\n" +
+		"  2: 00000000:01BB 00000000:0000 0A 00000000:00000000 00:00000000 00000000     0        0 12347 1 0000000000000000 100 0 0 10 0\n" +
+		"  3: 0100007F:1F92 00000000:0000 0A 00000000:00000000 00:00000000 00000000  1000        0 12348 1 0000000000000000 100 0 0 10 0\n"
+
+	dir := b.TempDir()
+	path := dir + "/proc_net_tcp"
+	if err := os.WriteFile(path, []byte(sample), 0600); err != nil {
+		b.Fatal(err)
+	}
+	sc := NewSocketCollector()
+
+	b.ReportAllocs()
+	b.ResetTimer()
+	for i := 0; i < b.N; i++ {
+		if _, err := sc.parseSocketFile(context.Background(), path, "tcp"); err != nil {
+			b.Fatal(err)
+		}
 	}
 }
