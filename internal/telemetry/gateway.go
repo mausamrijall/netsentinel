@@ -137,6 +137,12 @@ func (hs *HTTPServer) setupRoutes() {
 	// Health check (no auth)
 	hs.router.Get("/health", hs.handleHealth)
 
+	// Token exchange for the dashboard. The dashboard only holds the agent API
+	// key (from .env.local); this endpoint mints a short-lived token so the key
+	// is not embedded in every REST/WS request. Must be registered outside the
+	// auth-protected route group.
+	hs.router.Post("/api/v1/auth", hs.handleAuthLogin)
+
 	// API routes with authentication
 	hs.router.Route("/api/v1", func(r chi.Router) {
 		r.Use(hs.authMiddleware)
@@ -207,24 +213,9 @@ func (hs *HTTPServer) Close() error {
 
 func (hs *HTTPServer) authMiddleware(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		token := r.Header.Get("Authorization")
-		if token == "" {
-			token = r.URL.Query().Get("token")
-		}
-
-		// Remove "Bearer " prefix if present
-		if len(token) > 7 && token[:7] == "Bearer " {
-			token = token[7:]
-		}
-
-		if token == "" {
-			hs.writeError(w, http.StatusUnauthorized, "missing authentication token", 401)
-			return
-		}
-
-		agentID, err := hs.authMgr.ValidateToken(token)
+		agentID, err := hs.authenticateAgentID(r)
 		if err != nil {
-			hs.writeError(w, http.StatusUnauthorized, "invalid or expired token", 401)
+			hs.writeError(w, http.StatusUnauthorized, err.Error(), 401)
 			return
 		}
 
@@ -232,6 +223,35 @@ func (hs *HTTPServer) authMiddleware(next http.Handler) http.Handler {
 		ctx := context.WithValue(r.Context(), "agent_id", agentID)
 		next.ServeHTTP(w, r.WithContext(ctx))
 	})
+}
+
+// authenticateAgentID resolves the caller's identity from either a valid token
+// or a registered agent API key. Agents send their API key as a Bearer header;
+// the dashboard and CLI send a token minted by /api/v1/auth.
+func (hs *HTTPServer) authenticateAgentID(r *http.Request) (string, error) {
+	credential := r.Header.Get("Authorization")
+	if credential == "" {
+		credential = r.URL.Query().Get("token")
+	}
+
+	// Remove "Bearer " prefix if present
+	if len(credential) > 7 && credential[:7] == "Bearer " {
+		credential = credential[7:]
+	}
+
+	if credential == "" {
+		return "", fmt.Errorf("missing authentication token")
+	}
+
+	if agentID, err := hs.authMgr.ValidateToken(credential); err == nil {
+		return agentID, nil
+	}
+
+	if agentID, err := hs.authMgr.AuthenticateKey(credential); err == nil {
+		return agentID, nil
+	}
+
+	return "", fmt.Errorf("invalid or expired token")
 }
 
 // Handlers
@@ -242,6 +262,42 @@ func (hs *HTTPServer) handleHealth(w http.ResponseWriter, r *http.Request) {
 	json.NewEncoder(w).Encode(SuccessResponse{
 		Success: true,
 		Message: "server healthy",
+	})
+}
+
+// AuthLoginRequest is the payload for POST /api/v1/auth.
+type AuthLoginRequest struct {
+	AgentID string `json:"agent_id"`
+	APIKey  string `json:"api_key"`
+}
+
+// handleAuthLogin exchanges an agent's API key for a short-lived token. The
+// dashboard calls this once at startup and keeps the token in localStorage.
+func (hs *HTTPServer) handleAuthLogin(w http.ResponseWriter, r *http.Request) {
+	var req AuthLoginRequest
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+		hs.writeError(w, http.StatusBadRequest, "invalid JSON body", 400)
+		return
+	}
+	if req.AgentID == "" || req.APIKey == "" {
+		hs.writeError(w, http.StatusBadRequest, "agent_id and api_key required", 400)
+		return
+	}
+
+	if err := hs.authMgr.AuthenticateAgent(req.AgentID, req.APIKey); err != nil {
+		hs.writeError(w, http.StatusUnauthorized, "invalid credentials", 401)
+		return
+	}
+
+	token, err := hs.authMgr.CreateToken(req.AgentID, 1*time.Hour)
+	if err != nil {
+		hs.writeError(w, http.StatusInternalServerError, fmt.Sprintf("could not create token: %v", err), 500)
+		return
+	}
+
+	hs.writeSuccess(w, map[string]interface{}{
+		"token":      token,
+		"expires_at": time.Now().Add(1 * time.Hour).Unix(),
 	})
 }
 
@@ -655,15 +711,10 @@ func (hs *HTTPServer) handleDownloadExport(w http.ResponseWriter, r *http.Reques
 }
 
 func (hs *HTTPServer) handleWebSocket(w http.ResponseWriter, r *http.Request) {
-	// Validate authentication token from query params
-	token := r.URL.Query().Get("token")
-	if token == "" {
-		http.Error(w, "missing token", http.StatusUnauthorized)
-		return
-	}
-
-	_, err := hs.authMgr.ValidateToken(token)
-	if err != nil {
+	// Validate the caller using the same token-or-API-key logic as the REST
+	// middleware. The dashboard passes the API key or a token in the query
+	// string because WebSocket URLs cannot carry Authorization headers.
+	if _, err := hs.authenticateAgentID(r); err != nil {
 		http.Error(w, "invalid token", http.StatusUnauthorized)
 		return
 	}

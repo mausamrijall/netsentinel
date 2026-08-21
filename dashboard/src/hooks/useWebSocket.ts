@@ -18,8 +18,10 @@ export function useWebSocket(options: UseWebSocketOptions = {}) {
   const connect = useCallback(() => {
     if (typeof window === 'undefined') return
 
-    const wsURL = process.env.NEXT_PUBLIC_WS_URL || 'ws://localhost:8080/ws'
-    const token = options.token || localStorage.getItem('auth_token')
+    const wsURL = process.env.NEXT_PUBLIC_WS_URL || 'ws://localhost:8080/ws/alerts'
+    // Prefer the short-lived token minted by /api/v1/auth, falling back to the
+    // agent API key. The server accepts either in the query string.
+    const token = options.token || localStorage.getItem('auth_token') || process.env.NEXT_PUBLIC_API_KEY
 
     if (!token) {
       options.onError?.('No authentication token available')

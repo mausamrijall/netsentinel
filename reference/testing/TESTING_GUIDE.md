@@ -132,7 +132,7 @@ nano .env.local
 
 # Update to test machine's API:
 NEXT_PUBLIC_API_URL=http://192.168.1.200:8080
-NEXT_PUBLIC_WS_URL=ws://192.168.1.200:8080/ws
+NEXT_PUBLIC_WS_URL=ws://192.168.1.200:8080/ws/alerts
 # (Replace 192.168.1.200 with your test machine IP)
 ```
 

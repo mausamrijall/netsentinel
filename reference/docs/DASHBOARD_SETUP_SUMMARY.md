@@ -303,7 +303,7 @@ cd ~/AI/netsentinel
 ### Secure Connection
 ```bash
 NEXT_PUBLIC_API_URL=https://api.company.com
-NEXT_PUBLIC_WS_URL=wss://api.company.com/ws
+NEXT_PUBLIC_WS_URL=wss://api.company.com/ws/alerts
 NEXT_PUBLIC_API_KEY=your-production-key
 ```
 

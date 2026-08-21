@@ -402,3 +402,51 @@ func TestValidateTokenIsRaceFree(t *testing.T) {
 	}
 	wg.Wait()
 }
+
+// TestAuthenticateKeyByRegisteredAgent verifies API-key lookup returns the
+// owning agent.
+func TestAuthenticateKeyByRegisteredAgent(t *testing.T) {
+	am := NewAuthManager()
+	if err := am.RegisterAgent("agent-1", "secret-key"); err != nil {
+		t.Fatalf("RegisterAgent: %v", err)
+	}
+
+	agentID, err := am.AuthenticateKey("secret-key")
+	if err != nil {
+		t.Fatalf("AuthenticateKey: %v", err)
+	}
+	if agentID != "agent-1" {
+		t.Fatalf("agentID = %q, want agent-1", agentID)
+	}
+
+	if _, err := am.AuthenticateKey("wrong-key"); err == nil {
+		t.Fatal("expected error for unknown key")
+	}
+	if _, err := am.AuthenticateKey(""); err == nil {
+		t.Fatal("expected error for empty key")
+	}
+}
+
+// TestAuthenticateKeyIsRaceFree exercises concurrent lookups of the shared
+// keyCache. Meaningful only under -race.
+func TestAuthenticateKeyIsRaceFree(t *testing.T) {
+	am := NewAuthManager()
+	if err := am.RegisterAgent("agent-1", "secret-key"); err != nil {
+		t.Fatalf("RegisterAgent: %v", err)
+	}
+
+	var wg sync.WaitGroup
+	for i := 0; i < 8; i++ {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			for j := 0; j < 200; j++ {
+				if _, err := am.AuthenticateKey("secret-key"); err != nil {
+					t.Errorf("AuthenticateKey: %v", err)
+					return
+				}
+			}
+		}()
+	}
+	wg.Wait()
+}

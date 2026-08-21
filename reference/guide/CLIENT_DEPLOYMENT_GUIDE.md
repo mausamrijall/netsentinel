@@ -157,7 +157,7 @@ When client selects Option 7:
 │ Auto-Detect System Configuration:   │
 │ - Get local IP address              │
 │ - API URL: http://IP:8080           │
-│ - WebSocket: ws://IP:8080/ws        │
+│ - WebSocket: ws://IP:8080/ws/alerts        │
 └─────────────────────────────────────┘
               ↓
 ┌─────────────────────────────────────┐
@@ -272,7 +272,7 @@ The system automatically creates this based on client's system:
 ```env
 # Detected from client machine
 NEXT_PUBLIC_API_URL=http://192.168.1.100:8080
-NEXT_PUBLIC_WS_URL=ws://192.168.1.100:8080/ws
+NEXT_PUBLIC_WS_URL=ws://192.168.1.100:8080/ws/alerts
 
 # Default settings
 NEXT_PUBLIC_API_KEY=dev-key-local

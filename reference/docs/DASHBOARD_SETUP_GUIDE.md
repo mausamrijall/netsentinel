@@ -37,7 +37,7 @@ cd ~/AI/netsentinel
 ```env
 # Auto-detected from your system
 NEXT_PUBLIC_API_URL=http://192.168.1.100:8080  # Your actual IP
-NEXT_PUBLIC_WS_URL=ws://192.168.1.100:8080/ws
+NEXT_PUBLIC_WS_URL=ws://192.168.1.100:8080/ws/alerts
 
 # Default key (for development)
 NEXT_PUBLIC_API_KEY=dev-key-local
@@ -190,7 +190,7 @@ cd ./dashboard && npm run dev
 ```bash
 # If API moved to different host
 NEXT_PUBLIC_API_URL=http://192.168.1.50:8080
-NEXT_PUBLIC_WS_URL=ws://192.168.1.50:8080/ws
+NEXT_PUBLIC_WS_URL=ws://192.168.1.50:8080/ws/alerts
 ```
 
 ### Enable SIEM Integration
@@ -322,7 +322,7 @@ Here's the complete `.env.local` that gets auto-generated:
 # API Configuration (Auto-detected)
 # ============================================================
 NEXT_PUBLIC_API_URL=http://YOUR_IP:8080
-NEXT_PUBLIC_WS_URL=ws://YOUR_IP:8080/ws
+NEXT_PUBLIC_WS_URL=ws://YOUR_IP:8080/ws/alerts
 NEXT_PUBLIC_API_KEY=dev-key-local
 
 # ============================================================

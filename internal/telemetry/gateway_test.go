@@ -1,8 +1,11 @@
 package telemetry
 
 import (
+	"bytes"
+	"encoding/json"
 	"net"
 	"net/http"
+	"net/http/httptest"
 	"testing"
 	"time"
 
@@ -100,5 +103,100 @@ func TestCloseShutsDownListener(t *testing.T) {
 	if resp, err := http.Get("http://" + addr + "/health"); err == nil {
 		resp.Body.Close()
 		t.Error("server still serving after Close")
+	}
+}
+
+// TestMiddlewareAcceptsAPIKey verifies agents can authenticate with their API
+// key directly (Bearer header), matching how AgentClient submits telemetry.
+func TestMiddlewareAcceptsAPIKey(t *testing.T) {
+	am := NewAuthManager()
+	if err := am.RegisterAgent("agent-1", "secret-key"); err != nil {
+		t.Fatalf("RegisterAgent: %v", err)
+	}
+	hs := NewHTTPServer("127.0.0.1:0", nil, am)
+
+	req := httptest.NewRequest(http.MethodGet, "/api/v1/nodes", nil)
+	req.Header.Set("Authorization", "Bearer secret-key")
+	rec := httptest.NewRecorder()
+	hs.router.ServeHTTP(rec, req)
+
+	if rec.Code == http.StatusUnauthorized {
+		t.Fatalf("API key rejected: %s", rec.Body.String())
+	}
+}
+
+// TestMiddlewareRejectsUnknownKey verifies an unregistered API key is denied.
+func TestMiddlewareRejectsUnknownKey(t *testing.T) {
+	am := NewAuthManager()
+	hs := NewHTTPServer("127.0.0.1:0", nil, am)
+
+	req := httptest.NewRequest(http.MethodGet, "/api/v1/nodes", nil)
+	req.Header.Set("Authorization", "Bearer not-registered")
+	rec := httptest.NewRecorder()
+	hs.router.ServeHTTP(rec, req)
+
+	if rec.Code != http.StatusUnauthorized {
+		t.Fatalf("status = %d, want 401", rec.Code)
+	}
+}
+
+// TestAuthLoginExchangesAPIKeyForToken verifies POST /api/v1/auth mints a
+// token that the middleware then accepts.
+func TestAuthLoginExchangesAPIKeyForToken(t *testing.T) {
+	am := NewAuthManager()
+	if err := am.RegisterAgent("agent-1", "secret-key"); err != nil {
+		t.Fatalf("RegisterAgent: %v", err)
+	}
+	hs := NewHTTPServer("127.0.0.1:0", nil, am)
+
+	body := bytes.NewBufferString(`{"agent_id":"agent-1","api_key":"secret-key"}`)
+	req := httptest.NewRequest(http.MethodPost, "/api/v1/auth", body)
+	req.Header.Set("Content-Type", "application/json")
+	rec := httptest.NewRecorder()
+	hs.router.ServeHTTP(rec, req)
+
+	if rec.Code != http.StatusOK {
+		t.Fatalf("login status = %d, want 200: %s", rec.Code, rec.Body.String())
+	}
+
+	var resp struct {
+		Success bool   `json:"success"`
+		Data    struct {
+			Token string `json:"token"`
+		} `json:"data"`
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &resp); err != nil {
+		t.Fatalf("decode login response: %v", err)
+	}
+	if resp.Data.Token == "" {
+		t.Fatal("expected non-empty token")
+	}
+
+	// Minted token must authenticate against a protected route.
+	req2 := httptest.NewRequest(http.MethodGet, "/api/v1/nodes", nil)
+	req2.Header.Set("Authorization", "Bearer "+resp.Data.Token)
+	rec2 := httptest.NewRecorder()
+	hs.router.ServeHTTP(rec2, req2)
+	if rec2.Code == http.StatusUnauthorized {
+		t.Fatalf("minted token rejected: %s", rec2.Body.String())
+	}
+}
+
+// TestAuthLoginRejectsBadCredentials verifies wrong keys are denied.
+func TestAuthLoginRejectsBadCredentials(t *testing.T) {
+	am := NewAuthManager()
+	if err := am.RegisterAgent("agent-1", "secret-key"); err != nil {
+		t.Fatalf("RegisterAgent: %v", err)
+	}
+	hs := NewHTTPServer("127.0.0.1:0", nil, am)
+
+	body := bytes.NewBufferString(`{"agent_id":"agent-1","api_key":"wrong"}`)
+	req := httptest.NewRequest(http.MethodPost, "/api/v1/auth", body)
+	req.Header.Set("Content-Type", "application/json")
+	rec := httptest.NewRecorder()
+	hs.router.ServeHTTP(rec, req)
+
+	if rec.Code != http.StatusUnauthorized {
+		t.Fatalf("status = %d, want 401", rec.Code)
 	}
 }

@@ -73,6 +73,28 @@ func (am *AuthManager) AuthenticateAgent(agentID, providedKey string) error {
 	return nil
 }
 
+// AuthenticateKey finds the agent that owns apiKey by scanning the registered
+// key hashes. The HTTP middleware needs this because agents authenticate by
+// presenting their API key directly (Bearer header), not a token.
+func (am *AuthManager) AuthenticateKey(apiKey string) (string, error) {
+	if apiKey == "" {
+		return "", fmt.Errorf("api key required")
+	}
+
+	providedHash := hashKey(apiKey)
+
+	am.keyMu.RLock()
+	defer am.keyMu.RUnlock()
+
+	for agentID, expectedHash := range am.keyCache {
+		if providedHash == expectedHash {
+			return agentID, nil
+		}
+	}
+
+	return "", fmt.Errorf("unknown api key")
+}
+
 // newSecret returns a cryptographically random, hex-encoded credential.
 //
 // Tokens were previously derived from time.Now().Unix() and the agent ID, which

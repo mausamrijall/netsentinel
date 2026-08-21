@@ -219,7 +219,7 @@ Test Machine (Agent):
 Configuration:
   In dashboard/.env.local:
     NEXT_PUBLIC_API_URL=http://192.168.1.X:8080
-    NEXT_PUBLIC_WS_URL=ws://192.168.1.X:8080/ws
+    NEXT_PUBLIC_WS_URL=ws://192.168.1.X:8080/ws/alerts
 
 ═══════════════════════════════════════════════════════════════════
 

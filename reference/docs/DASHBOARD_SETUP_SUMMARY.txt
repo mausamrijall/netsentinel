@@ -59,7 +59,7 @@ Every 5 seconds (+ real-time WebSocket):
 
 API Connection:
   NEXT_PUBLIC_API_URL=http://localhost:8080
-  NEXT_PUBLIC_WS_URL=ws://localhost:8080/ws
+  NEXT_PUBLIC_WS_URL=ws://localhost:8080/ws/alerts
 
 Data Refresh Intervals (milliseconds):
   NEXT_PUBLIC_AGENT_REFRESH_INTERVAL=30000      # Every 30 seconds
@@ -163,7 +163,7 @@ Custom API endpoint:
 
 Secure HTTPS Connection:
   NEXT_PUBLIC_API_URL=https://api.company.com
-  NEXT_PUBLIC_WS_URL=wss://api.company.com/ws
+  NEXT_PUBLIC_WS_URL=wss://api.company.com/ws/alerts
   NEXT_PUBLIC_API_KEY=your-production-key
 
 Restrict Dashboard Access (nginx):
@@ -201,7 +201,7 @@ No data in dashboard?
 
 Missing real-time alerts?
   → Open browser F12 → Network tab → Filter by "WS"
-  → Should show: ws://localhost:8080/ws (Connected)
+  → Should show: ws://localhost:8080/ws/alerts (Connected)
 
 PDF export failing?
   → npm install jspdf html2canvas

@@ -241,7 +241,7 @@ dashboard/
 **Environment Variables**:
 ```
 NEXT_PUBLIC_API_URL=http://localhost:8080/api/v1
-NEXT_PUBLIC_WS_URL=ws://localhost:8080/ws
+NEXT_PUBLIC_WS_URL=ws://localhost:8080/ws/alerts
 ```
 
 ### 5. PDF Audit Report Generator

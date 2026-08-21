@@ -57,7 +57,7 @@ nano .env.local
 |----------|---------|---------|
 | `NEXT_PUBLIC_API_URL` | `http://localhost:8080` | API Server endpoint |
 | `NEXT_PUBLIC_API_KEY` | - | Authentication token |
-| `NEXT_PUBLIC_WS_URL` | `ws://localhost:8080/ws` | WebSocket for real-time updates |
+| `NEXT_PUBLIC_WS_URL` | `ws://localhost:8080/ws/alerts` | WebSocket for real-time updates |
 | `NEXT_PUBLIC_AGENT_REFRESH_INTERVAL` | `30000` | Fetch agents every 30 seconds |
 | `NEXT_PUBLIC_PROCESS_REFRESH_INTERVAL` | `10000` | Fetch processes every 10 seconds |
 | `NEXT_PUBLIC_ANOMALY_REFRESH_INTERVAL` | `5000` | Fetch anomalies every 5 seconds |
@@ -179,7 +179,7 @@ NEXT_PUBLIC_ANOMALY_REFRESH_INTERVAL=2000
 ### Remote API Server
 ```bash
 NEXT_PUBLIC_API_URL=https://api.company.com
-NEXT_PUBLIC_WS_URL=wss://api.company.com/ws
+NEXT_PUBLIC_WS_URL=wss://api.company.com/ws/alerts
 NEXT_PUBLIC_API_KEY=your-production-key
 ```
 
@@ -197,7 +197,7 @@ NEXT_PUBLIC_ANOMALY_REFRESH_INTERVAL=30000
 ### Enable HTTPS
 ```bash
 NEXT_PUBLIC_API_URL=https://api.security.company.com
-NEXT_PUBLIC_WS_URL=wss://api.security.company.com/ws
+NEXT_PUBLIC_WS_URL=wss://api.security.company.com/ws/alerts
 ```
 
 ### Add API Authentication
@@ -269,7 +269,7 @@ grep NEXT_PUBLIC_API_URL .env.local
 ### Anomalies not updating
 
 **Check WebSocket connection (Browser F12 → Network → WS)**
-Should show: `ws://localhost:8080/ws` (Connected)
+Should show: `ws://localhost:8080/ws/alerts` (Connected)
 
 **Check interval setting:**
 ```bash

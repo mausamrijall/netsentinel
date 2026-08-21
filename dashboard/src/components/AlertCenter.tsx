@@ -30,7 +30,7 @@ export function AlertCenter() {
   useEffect(() => {
     const fetchAlerts = async () => {
       try {
-        let query = '/anomalies?limit=100'
+        let query = '/api/v1/anomalies?limit=100'
         if (filter === 'unresolved') {
           query += '&unresolved=true'
         }
@@ -79,7 +79,7 @@ export function AlertCenter() {
 
   const handleResolve = async (alertId: number) => {
     try {
-      await post(`/anomalies/${alertId}/resolve`)
+      await post(`/api/v1/anomalies/${alertId}/resolve`)
       setAlerts((prev) =>
         prev.map((a) => (a.id === alertId ? { ...a, resolved: true } : a))
       )
