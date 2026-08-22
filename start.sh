@@ -3,23 +3,40 @@
 # ============================================================
 # NetSentinel Agent - Complete Control Center
 # ============================================================
-# Interactive menu for agent management, monitoring, and reports
+# Classic control center: interactive menu plus non-interactive
+# CLI modes (e.g. `netsentinel --export pdf`). When installed,
+# the script lives at /opt/netsentinel and is reachable as the
+# `netsentinel` command from anywhere on the system.
 
 set -e
 
-# Colors
+# Colors (classic VT100 palette)
 RED='\033[0;31m'
 GREEN='\033[0;32m'
 YELLOW='\033[1;33m'
 BLUE='\033[0;34m'
 CYAN='\033[0;36m'
+BOLD='\033[1m'
+DIM='\033[2m'
 NC='\033[0m' # No Color
 
 # Configuration
-LICENSE_FILE="${LICENSE_FILE:-./LICENSE.json}"
-AGENT_LOG="${AGENT_LOG:-/var/log/netsentinel/agent.log}"
 SERVICE_NAME="netsentinel"
 VERSION="2.0.2-beta"
+
+# Resolve the real location of this script so the `netsentinel` command
+# (a symlink to this file) can be invoked from any directory and still find
+# the license and agent binary that ship next to it.
+SCRIPT_SOURCE="$(readlink -f "${BASH_SOURCE[0]}")"
+SCRIPT_DIR="$(cd "$(dirname "$SCRIPT_SOURCE")" && pwd)"
+
+LICENSE_FILE="${LICENSE_FILE:-$SCRIPT_DIR/LICENSE.json}"
+AGENT_LOG="${AGENT_LOG:-/var/log/netsentinel/agent.log}"
+
+# Non-interactive (CLI) mode: suppresses the clear() in print_header and
+# makes pause() a no-op so commands like `netsentinel --export pdf` return
+# cleanly without waiting on a prompt.
+INTERACTIVE=1
 
 # Auto-detect architecture
 detect_arch() {
@@ -28,7 +45,7 @@ detect_arch() {
     x86_64|amd64) echo "amd64" ;;
     aarch64|arm64) echo "arm64" ;;
     armv7l|armv6l) echo "arm" ;;
-    *) echo "amd64"; echo "⚠️ Unknown architecture ($ARCH), defaulting to amd64" >&2 ;;
+    *) echo "amd64"; echo "[WARN] Unknown architecture ($ARCH), defaulting to amd64" >&2 ;;
   esac
 }
 
@@ -50,7 +67,7 @@ detect_os() {
 
 ARCH=$(detect_arch)
 OS=$(detect_os)
-AGENT_BIN="${AGENT_BIN:-./netsentinel-agent-linux-${ARCH}}"
+AGENT_BIN="${AGENT_BIN:-$SCRIPT_DIR/netsentinel-agent-linux-${ARCH}}"
 
 # Installed layout. INSTALL_DIR/AGENT_DEST are the single source of truth for
 # where the binary lands, so the systemd unit can never drift from the copy.
@@ -108,43 +125,43 @@ get_host_ip() {
 # closed makes a remote agent look silent and trips the dead-man's switch.
 open_firewall_ports() {
   local ports="$GATEWAY_PORT $GRPC_PORT $DASHBOARD_PORT"
-  echo "🔓 Opening firewall ports (${ports// /, })..."
+  echo "  Opening firewall ports (${ports// /, })..."
 
   if command -v ufw &> /dev/null; then
-    echo "  ✓ Using UFW (Ubuntu/Debian/Kali)"
+    echo "  [OK] Using UFW (Ubuntu/Debian/Kali)"
     for p in $ports; do
-      sudo ufw allow "$p"/tcp > /dev/null 2>&1 || echo "  ⚠️  Failed to open $p/tcp"
+      sudo ufw allow "$p"/tcp > /dev/null 2>&1 || echo "  [WARN]  Failed to open $p/tcp"
     done
   elif command -v firewall-cmd &> /dev/null; then
-    echo "  ✓ Using firewalld (CentOS/RHEL/Fedora)"
+    echo "  [OK] Using firewalld (CentOS/RHEL/Fedora)"
     for p in $ports; do
-      sudo firewall-cmd --permanent --add-port="$p"/tcp > /dev/null 2>&1 || echo "  ⚠️  Failed to open $p/tcp"
+      sudo firewall-cmd --permanent --add-port="$p"/tcp > /dev/null 2>&1 || echo "  [WARN]  Failed to open $p/tcp"
     done
     sudo firewall-cmd --reload > /dev/null 2>&1 || true
   elif command -v iptables &> /dev/null; then
-    echo "  ✓ Using iptables (fallback)"
+    echo "  [OK] Using iptables (fallback)"
     for p in $ports; do
       # -C tests for an existing rule first: -A on every run would stack
       # duplicate ACCEPTs each time setup is re-run.
       if ! sudo iptables -C INPUT -p tcp --dport "$p" -j ACCEPT > /dev/null 2>&1; then
-        sudo iptables -I INPUT -p tcp --dport "$p" -j ACCEPT > /dev/null 2>&1 || echo "  ⚠️  Failed to open $p/tcp"
+        sudo iptables -I INPUT -p tcp --dport "$p" -j ACCEPT > /dev/null 2>&1 || echo "  [WARN]  Failed to open $p/tcp"
       fi
     done
     # iptables rules are lost on reboot unless something persists them.
     if command -v netfilter-persistent &> /dev/null; then
       sudo netfilter-persistent save > /dev/null 2>&1 || true
-      echo "  ✓ Rules persisted via netfilter-persistent"
+      echo "  [OK] Rules persisted via netfilter-persistent"
     else
-      echo "  ⚠️  iptables rules are not persistent across reboot"
+      echo "  [WARN]  iptables rules are not persistent across reboot"
       echo "     Install iptables-persistent to keep them."
     fi
   else
-    echo "  ⚠️  No firewall tool found (ufw/firewall-cmd/iptables)"
+    echo "  [WARN]  No firewall tool found (ufw/firewall-cmd/iptables)"
     echo "     Open these ports manually: ${ports// /, }"
     return 1
   fi
 
-  echo "  ✓ Ports opened: ${ports// /, }"
+  echo "  [OK] Ports opened: ${ports// /, }"
   return 0
 }
 
@@ -163,7 +180,7 @@ NETSENTINEL_GRPC_PORT=$GRPC_PORT
 NETSENTINEL_LOG_LEVEL=info
 EOF
   sudo chmod 644 "$ENV_FILE"
-  echo "  ✓ Environment file written: $ENV_FILE"
+  echo "  [OK] Environment file written: $ENV_FILE"
 }
 
 # The systemd unit passes -config $CONFIG_DIR/agent.yaml, so that file has to
@@ -208,7 +225,7 @@ dashboard:
   auth_enabled: false
 EOF
   sudo chmod 644 "$CONFIG_DIR/agent.yaml"
-  echo "  ✓ Agent config written: $CONFIG_DIR/agent.yaml"
+  echo "  [OK] Agent config written: $CONFIG_DIR/agent.yaml"
 }
 
 # Write dashboard/.env.local. Single source of truth for the Next.js env so
@@ -289,25 +306,25 @@ NEXT_PUBLIC_MAX_CONCURRENT_REQUESTS=10
 ENVEOF
 
   if [ -f "$dir/.env.local" ]; then
-    echo "  ✓ Dashboard configured: $dir/.env.local"
+    echo "  [OK] Dashboard configured: $dir/.env.local"
   else
-    echo "  ❌ Failed to create configuration file"
+    echo "  [FAIL] Failed to create configuration file"
     return 1
   fi
 }
 
 # IP detection and dashboard configuration (Bug #5 fix: dynamic .env.local generation)
 configure_dashboard() {
-  echo "🌐 Configuring dashboard environment..."
+  echo "  Configuring dashboard environment..."
 
   local HOST_IP
   HOST_IP=$(get_host_ip)
   if [ -z "$HOST_IP" ]; then
     HOST_IP="127.0.0.1"
-    echo "  ⚠️  Could not detect a routable IP, using localhost (local-only mode)"
+    echo "  [WARN]  Could not detect a routable IP, using localhost (local-only mode)"
     echo "     The dashboard will not be reachable from other machines."
   else
-    echo "  ✓ Host IP detected: $HOST_IP"
+    echo "  [OK] Host IP detected: $HOST_IP"
   fi
 
   if [ -d "$DASHBOARD_DIR" ] || [ -d "./dashboard" ]; then
@@ -315,11 +332,11 @@ configure_dashboard() {
       "http://${HOST_IP}:${GATEWAY_PORT}" \
       "ws://${HOST_IP}:${GATEWAY_PORT}/ws/alerts" \
       "${DASHBOARD_PORT}"
-    echo "  📍 API Server: http://${HOST_IP}:${GATEWAY_PORT}"
-    echo "  📍 WebSocket: ws://${HOST_IP}:${GATEWAY_PORT}/ws/alerts"
-    echo "  📍 Dashboard: http://${HOST_IP}:${DASHBOARD_PORT}"
+    echo "   API Server: http://${HOST_IP}:${GATEWAY_PORT}"
+    echo "   WebSocket: ws://${HOST_IP}:${GATEWAY_PORT}/ws/alerts"
+    echo "   Dashboard: http://${HOST_IP}:${DASHBOARD_PORT}"
   else
-    echo "  ⚠️  Dashboard directory not found, skipping .env.local generation"
+    echo "  [WARN]  Dashboard directory not found, skipping .env.local generation"
   fi
 }
 
@@ -327,39 +344,67 @@ configure_dashboard() {
 # Display Functions
 # ============================================================
 
+# Classic control-center banner. The figlet "standard" art is
+# rendered once here so the interactive menu looks retro-chic.
 print_header() {
-  clear
-  cat << 'EOF'
-╔════════════════════════════════════════════════════════════════╗
-║  🛡️  NetSentinel Agent - Control Center                       ║
-║  Complete Management & Monitoring Dashboard                   ║
-╚════════════════════════════════════════════════════════════════╝
+  if [ "$INTERACTIVE" = "1" ]; then
+    clear
+  fi
+  cat << EOF
+     _   _ _____ _____ ____  _____ _   _ _____ ___ _   _ _____ _
+    | \ | | ____|_   _/ ___|| ____| \ | |_   _|_ _| \ | | ____| |
+    |  \| |  _|   | | \___ \|  _| |  \| | | |  | ||  \| |  _| | |
+    | |\  | |___  | |  ___) | |___| |\  | | |  | || |\  | |___| |___
+    |_| \_|_____| |_| |____/|_____|_| \_| |_| |___|_| \_|_____|_____|
+
+    NetSentinel Security Agent & Control Center  v$VERSION
 EOF
   echo ""
 }
 
+print_rule() {
+  printf "${DIM}%s${NC}\n" "─────────────────────────────────────────────────────────────"
+}
+
+print_section() {
+  echo ""
+  printf "${CYAN}${BOLD}  %s${NC}\n" "$1"
+  print_rule
+  echo ""
+}
+
+print_status_ok()   { printf "  ${GREEN}[ OK ]${NC} %s\n" "$1"; }
+print_status_warn() { printf "  ${YELLOW}[WARN]${NC} %s\n" "$1"; }
+print_status_fail() { printf "  ${RED}[FAIL]${NC} %s\n" "$1"; }
+
+# Pause between screens in interactive mode; a no-op when invoked as
+# a CLI command so scripts can call `netsentinel --export pdf` cleanly.
+pause() {
+  if [ "$INTERACTIVE" = "1" ]; then
+    echo ""
+    read -p "  Press Enter to continue..."
+  fi
+}
+
 print_menu() {
   cat << 'EOF'
-SELECT OPERATION:
 
-  1.  🚀  Install/Setup       - First-time installation wizard
-  2.  📊  Status & Health     - Check agent health & connectivity
-  3.  ▶️   Start Service       - Start the NetSentinel agent
-  4.  ⏹️   Stop Service        - Stop the NetSentinel agent
-  5.  🔄  Restart Service     - Restart the agent
-  6.  👁️   Live Monitor        - Real-time activity monitoring
-  7.  🌐  Dashboard Web UI    - Open web dashboard
-  8.  📄  Export & Reports    - Generate PDF/CSV reports
-  9.  🔑  License Management  - View/renew license
- 10.  ⚙️   Configuration       - Edit agent settings
- 11.  📋  Logs & Debugging    - View logs and troubleshoot
- 12.  ❓  Help & Info         - Documentation and help
- 13.  🔄  Reinstall          - Clean reinstall
- 14.  📦  Update Version      - Download and update agent
-  Q.  Quit
+    ┌─────────────────────────────────────────────────────────────┐
+    │                      M A I N  M E N U                        │
+    ├─────────────────────────────────────────────────────────────┤
+    │  1. Install/Setup       8. Export & Reports                 │
+    │  2. Status & Health     9. License Management               │
+    │  3. Start Service      10. Configuration                    │
+    │  4. Stop Service       11. Logs & Debugging                 │
+    │  5. Restart Service    12. Help & Info                      │
+    │  6. Live Monitor       13. Reinstall                        │
+    │  7. Dashboard Web UI   14. Update Version                   │
+    ├─────────────────────────────────────────────────────────────┤
+    │  Q. Quit                                                    │
+    └─────────────────────────────────────────────────────────────┘
 
 EOF
-  printf "Enter choice [1-14, Q]: "
+  printf "  Enter choice [1-14, Q]: "
 }
 
 # ============================================================
@@ -368,48 +413,47 @@ EOF
 
 do_install() {
   print_header
-  echo "🚀 NetSentinel Agent Installation Wizard"
-  echo ""
+  print_section "NetSentinel Agent Installation Wizard"
 
   # Check prerequisites
-  echo "📋 Checking prerequisites..."
+  echo "  Checking prerequisites..."
   if ! command -v curl &> /dev/null; then
-    echo "❌ curl not found. Install with: sudo apt-get install curl"
+    echo "[FAIL] curl not found. Install with: sudo apt-get install curl"
     return 1
   fi
 
   # Verify license
   if [ ! -f "$LICENSE_FILE" ]; then
-    echo "❌ LICENSE.json not found in current directory"
+    echo "[FAIL] LICENSE.json not found in current directory"
     echo "   Please copy LICENSE.json from the deployment package"
     return 1
   fi
 
-  echo "✓ License found"
+  echo "[OK] License found"
 
   # Verify binary
   if [ ! -f "$AGENT_BIN" ]; then
-    echo "❌ Agent binary not found: $AGENT_BIN"
+    echo "[FAIL] Agent binary not found: $AGENT_BIN"
     return 1
   fi
 
-  echo "✓ Binary found"
+  echo "[OK] Binary found"
 
   # Create directories (CRITICAL: must create $INSTALL_DIR BEFORE copying binary)
   echo ""
-  echo "📁 Creating directories..."
+  echo " Creating directories..."
   sudo mkdir -p "$INSTALL_DIR"
   sudo mkdir -p /var/log/netsentinel
   sudo mkdir -p "$CONFIG_DIR"
   sudo chmod 755 /var/log/netsentinel "$INSTALL_DIR"
-  echo "✓ Directories created"
+  echo "[OK] Directories created"
 
   # Copy files. AGENT_DEST is the same variable the unit's ExecStart is built
   # from, so the install target and the service can never disagree.
   echo ""
-  echo "📦 Installing agent binary..."
+  echo " Installing agent binary..."
   if [ ! -f "$AGENT_BIN" ]; then
-    echo "❌ Agent binary not found: $AGENT_BIN"
+    echo "[FAIL] Agent binary not found: $AGENT_BIN"
     echo "   Detected architecture: $ARCH"
     echo "   Expected binary: $AGENT_BIN"
     return 1
@@ -417,30 +461,30 @@ do_install() {
 
   sudo cp "$AGENT_BIN" "$AGENT_DEST"
   sudo chmod 755 "$AGENT_DEST"
-  echo "✓ Binary installed to $AGENT_DEST"
+  echo "[OK] Binary installed to $AGENT_DEST"
 
-  echo "📋 Installing license..."
+  echo " Installing license..."
   sudo cp "$LICENSE_FILE" "$INSTALL_DIR/LICENSE.json"
   sudo chmod 644 "$INSTALL_DIR/LICENSE.json"
-  echo "✓ License installed"
+  echo "[OK] License installed"
 
   # Fail loudly here rather than letting systemd report a bare 203/EXEC, which
   # says nothing about which of the path, the bit or the format was wrong.
   if [ ! -x "$AGENT_DEST" ]; then
-    echo "❌ $AGENT_DEST is not executable after install"
+    echo "[FAIL] $AGENT_DEST is not executable after install"
     return 1
   fi
   if ! sudo "$AGENT_DEST" -version > /dev/null 2>&1; then
-    echo "❌ $AGENT_DEST will not execute on this host"
+    echo "[FAIL] $AGENT_DEST will not execute on this host"
     echo "   Architecture mismatch? Detected: $ARCH"
     file "$AGENT_DEST" 2>/dev/null || true
     return 1
   fi
-  echo "✓ Binary verified executable"
+  echo "[OK] Binary verified executable"
 
   # Environment file, loaded by the unit below.
   echo ""
-  echo "🔧 Writing environment file..."
+  echo " Writing environment file..."
   local HOST_IP
   HOST_IP=$(get_host_ip)
   [ -z "$HOST_IP" ] && HOST_IP="127.0.0.1"
@@ -451,13 +495,13 @@ do_install() {
   if [ ! -f "$CONFIG_DIR/agent.yaml" ]; then
     write_default_config
   else
-    echo "  ✓ Existing agent config kept: $CONFIG_DIR/agent.yaml"
+    echo "  [OK] Existing agent config kept: $CONFIG_DIR/agent.yaml"
   fi
 
   # Create systemd service. ExecStart is interpolated from AGENT_DEST, so the
   # heredoc is deliberately unquoted.
   echo ""
-  echo "🔧 Setting up systemd service..."
+  echo " Setting up systemd service..."
   sudo tee /etc/systemd/system/${SERVICE_NAME}.service > /dev/null << SVCEOF
 [Unit]
 Description=NetSentinel Security Agent
@@ -527,7 +571,16 @@ SVCEOF
 
   sudo systemctl daemon-reload
   sudo systemctl enable $SERVICE_NAME
-  echo "✓ Service installed with security hardening"
+  echo "[OK] Service installed with security hardening"
+
+  # Install the `netsentinel` command: a symlink from /usr/local/bin to this
+  # script (copied into INSTALL_DIR) so it can be called from anywhere, e.g.
+  #   netsentinel --export pdf
+  #   netsentinel --status
+  sudo cp "$SCRIPT_SOURCE" "$INSTALL_DIR/netsentinel"
+  sudo chmod 755 "$INSTALL_DIR/netsentinel"
+  sudo ln -sf "$INSTALL_DIR/netsentinel" /usr/local/bin/netsentinel
+  echo "[OK] Command installed: netsentinel (from anywhere)"
 
   # Open firewall ports (Bug #5 fix)
   echo ""
@@ -538,14 +591,15 @@ SVCEOF
   configure_dashboard
 
   echo ""
-  echo "✅ Installation complete!"
+  echo "[OK] Installation complete!"
   echo ""
   echo "Next steps:"
   echo "  1. Start the service: sudo systemctl start netsentinel"
-  echo "  2. Check status: sudo systemctl status netsentinel"
-  echo "  3. View logs: sudo journalctl -u netsentinel -f"
+  echo "  2. Check status: netsentinel --status"
+  echo "  3. Generate a report: netsentinel --export pdf"
+  echo "  4. View logs: netsentinel --logs"
   echo ""
-  read -p "Press Enter to continue..."
+  pause
 }
 
 # ============================================================
@@ -554,68 +608,60 @@ SVCEOF
 
 do_status() {
   print_header
-  echo "📊 Agent Status & Health Check"
-  echo ""
+  print_section "Status & Health Check"
 
   # Service status
-  echo "┌─ Service Status ────────────────────────────────────────┐"
-  if systemctl is-active --quiet $SERVICE_NAME; then
-    echo "│ Status: ✅ RUNNING                                       │"
+  printf "  %-22s" "Service Status:"
+  if systemctl is-active --quiet $SERVICE_NAME 2>/dev/null; then
+    print_status_ok "RUNNING"
   else
-    echo "│ Status: ❌ STOPPED                                       │"
+    print_status_fail "STOPPED"
   fi
 
   PID=$(systemctl show -p MainPID --value $SERVICE_NAME 2>/dev/null || echo "N/A")
-  echo "│ PID: $PID                                             │"
+  printf "  %-22s%s\n" "PID:" "$PID"
 
   # Execution mode (agent.mode in agent.yaml)
   local AGENT_MODE
   if [ -f "$CONFIG_DIR/agent.yaml" ]; then
     AGENT_MODE=$(grep -E '^\s*mode:' "$CONFIG_DIR/agent.yaml" | head -1 | awk '{print $2}')
   fi
-  echo "│ Mode: ${AGENT_MODE:-passive}                                          │"
-  echo "└─────────────────────────────────────────────────────────┘"
+  printf "  %-22s%s\n" "Mode:" "${AGENT_MODE:-passive}"
 
-  # API Connectivity
   echo ""
-  echo "┌─ API Connectivity ──────────────────────────────────────┐"
+  printf "  %-22s" "API Connectivity:"
   if curl -s "$API_URL/health" > /dev/null 2>&1; then
-    echo "│ API Server: ✓ CONNECTED                                  │"
-    echo "│ URL: $API_URL"
+    print_status_ok "CONNECTED"
   else
-    echo "│ API Server: ✗ NOT REACHABLE                             │"
-    echo "│ URL: $API_URL"
+    print_status_fail "NOT REACHABLE"
   fi
-  echo "└─────────────────────────────────────────────────────────┘"
+  printf "  %-22s%s\n" "API URL:" "$API_URL"
 
-  # License Status
   echo ""
-  echo "┌─ License Status ────────────────────────────────────────┐"
+  printf "  %-22s" "License Status:"
   if [ -f "$LICENSE_FILE" ]; then
     COMPANY=$(grep -o '"company":"[^"]*' "$LICENSE_FILE" | cut -d'"' -f4)
     EXPIRES=$(grep -o '"expires_at":"[^"]*' "$LICENSE_FILE" | cut -d'"' -f4)
     NODES=$(grep -o '"max_nodes":[0-9]*' "$LICENSE_FILE" | cut -d':' -f2)
-    echo "│ Company: $COMPANY"
-    echo "│ Max Nodes: $NODES"
-    echo "│ Expires: $EXPIRES"
-    echo "│ Status: ✓ VALID"
+    print_status_ok "VALID"
+    printf "  %-22s%s\n" "Company:" "${COMPANY:-unknown}"
+    printf "  %-22s%s\n" "Max Nodes:" "${NODES:-unknown}"
+    printf "  %-22s%s\n" "Expires:" "${EXPIRES:-unknown}"
   else
-    echo "│ License: ✗ NOT FOUND"
+    print_status_fail "NOT FOUND"
   fi
-  echo "└─────────────────────────────────────────────────────────┘"
 
   # Recent Activity
   echo ""
-  echo "┌─ Recent Activity (Last 5 lines) ────────────────────────┐"
+  print_section "Recent Activity (last 5 lines)"
   if [ -f "$AGENT_LOG" ]; then
-    tail -5 "$AGENT_LOG" | sed 's/^/│ /'
+    tail -5 "$AGENT_LOG" | sed 's/^/  /'
   else
-    echo "│ No logs available yet"
+    echo "  No logs available yet"
   fi
-  echo "└─────────────────────────────────────────────────────────┘"
 
   echo ""
-  read -p "Press Enter to continue..."
+  pause
 }
 
 # ============================================================
@@ -624,36 +670,36 @@ do_status() {
 
 do_start() {
   print_header
-  echo "▶️  Starting NetSentinel Agent..."
+  print_section "Starting NetSentinel Agent"
   sudo systemctl start $SERVICE_NAME
   sleep 1
   if systemctl is-active --quiet $SERVICE_NAME; then
-    echo "✅ Agent started successfully"
+    print_status_ok "Agent started successfully"
   else
-    echo "❌ Failed to start agent"
+    print_status_fail "Failed to start agent"
   fi
   echo ""
-  read -p "Press Enter to continue..."
+  pause
 }
 
 do_stop() {
   print_header
-  echo "⏹️  Stopping NetSentinel Agent..."
+  print_section "Stopping NetSentinel Agent"
   sudo systemctl stop $SERVICE_NAME
   sleep 1
-  echo "✅ Agent stopped"
+  print_status_ok "Agent stopped"
   echo ""
-  read -p "Press Enter to continue..."
+  pause
 }
 
 do_restart() {
   print_header
-  echo "🔄 Restarting NetSentinel Agent..."
+  print_section "Restarting NetSentinel Agent"
   sudo systemctl restart $SERVICE_NAME
   sleep 2
-  echo "✅ Agent restarted"
+  print_status_ok "Agent restarted"
   echo ""
-  read -p "Press Enter to continue..."
+  pause
 }
 
 # ============================================================
@@ -662,7 +708,7 @@ do_restart() {
 
 do_monitor() {
   print_header
-  echo "👁️  Live Agent Activity Monitor"
+  print_section "Live Agent Activity Monitor"
   echo ""
   echo "Showing real-time logs (Ctrl+C to stop)..."
   echo ""
@@ -675,23 +721,24 @@ do_monitor() {
 
 do_dashboard() {
   print_header
-  echo "🌐 NetSentinel Dashboard - Setup & Launch"
-  echo ""
+  print_section "Dashboard - Setup & Launch"
 
-  # Ask user for directory
-  read -p "Where to setup dashboard? (default: ./dashboard): " CUSTOM_DIR
+  # Ask user for directory (skip the prompt in CLI mode)
+  if [ "$INTERACTIVE" = "1" ]; then
+    read -p "  Where to setup dashboard? (default: ./dashboard): " CUSTOM_DIR
+  fi
   DASHBOARD_DIR="${CUSTOM_DIR:-.}/dashboard"
 
   echo ""
-  echo "━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━"
-  echo "📥 Cloning Dashboard from GitHub"
-  echo "━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━"
+  print_section "Cloning Dashboard from GitHub"
   echo ""
 
   # Clone dashboard from GitHub if not exists
   if [ -d "$DASHBOARD_DIR" ]; then
     echo "Dashboard already exists at: $DASHBOARD_DIR"
-    read -p "Update from GitHub? (y/n): " UPDATE_CHOICE
+    if [ "$INTERACTIVE" = "1" ]; then
+      read -p "  Update from GitHub? (y/n): " UPDATE_CHOICE
+    fi
     if [ "$UPDATE_CHOICE" = "y" ]; then
       echo "Pulling latest from GitHub..."
       cd "$DASHBOARD_DIR"
@@ -720,9 +767,9 @@ do_dashboard() {
       rm -rf temp-repo
 
       if [ -d "$DASHBOARD_DIR" ]; then
-        echo "✓ Dashboard cloned successfully"
+        echo "[OK] Dashboard cloned successfully"
       else
-        echo "❌ Failed to extract dashboard"
+        echo "[FAIL] Failed to extract dashboard"
         return 1
       fi
     else
@@ -734,9 +781,9 @@ do_dashboard() {
         mkdir -p "$(dirname "$DASHBOARD_DIR")"
         mv temp-repo/dashboard "$DASHBOARD_DIR"
         rm -rf temp-repo
-        echo "✓ Dashboard cloned successfully"
+        echo "[OK] Dashboard cloned successfully"
       else
-        echo "❌ Failed to clone dashboard"
+        echo "[FAIL] Failed to clone dashboard"
         rm -rf temp-repo
         return 1
       fi
@@ -746,9 +793,7 @@ do_dashboard() {
   echo ""
 
   echo ""
-  echo "━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━"
-  echo "📋 Dashboard Configuration"
-  echo "━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━"
+  print_section "Dashboard Configuration"
   echo ""
 
   # Detect API URL and configuration
@@ -757,7 +802,7 @@ do_dashboard() {
   API_URL="http://${API_HOST}:${GATEWAY_PORT}"
   WS_URL="ws://${API_HOST}:${GATEWAY_PORT}/ws/alerts"
 
-  echo "📍 Detected Configuration:"
+  echo " Detected Configuration:"
   echo "   API Server: $API_URL"
   echo "   WebSocket: $WS_URL"
   echo "   Dashboard Port: $DASHBOARD_PORT"
@@ -768,28 +813,26 @@ do_dashboard() {
 
   # Create .env.local with agent configuration (shared writer, same as the
   # post-install configure_dashboard path so the two cannot drift).
-  echo "📝 Creating .env.local configuration..."
+  echo " Creating .env.local configuration..."
   if ! write_dashboard_env "$API_URL" "$WS_URL" "$DASHBOARD_PORT"; then
     return 1
   fi
 
   echo ""
-  echo "━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━"
-  echo "📦 Installing Dependencies"
-  echo "━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━"
+  print_section "Installing Dependencies"
   echo ""
 
   # Check if Node.js is installed
   if ! command -v node &> /dev/null; then
-    echo "❌ Node.js not found. Install with:"
+    echo "[FAIL] Node.js not found. Install with:"
     echo "   Ubuntu/Debian: sudo apt-get install nodejs npm"
     echo "   Fedora/RHEL: sudo dnf install nodejs npm"
-    read -p "Press Enter to continue..."
+    pause
     return 1
   fi
 
-  echo "✓ Node.js $(node --version)"
-  echo "✓ NPM $(npm --version)"
+  echo "[OK] Node.js $(node --version)"
+  echo "[OK] NPM $(npm --version)"
   echo ""
 
   # Install dependencies
@@ -799,28 +842,26 @@ do_dashboard() {
     npm install --quiet
     cd - > /dev/null
     if [ $? -eq 0 ]; then
-      echo "✓ Dependencies installed"
+      echo "[OK] Dependencies installed"
     else
-      echo "❌ Dependency installation failed"
+      echo "[FAIL] Dependency installation failed"
       return 1
     fi
   else
-    echo "✓ Dependencies already installed"
+    echo "[OK] Dependencies already installed"
   fi
 
   echo ""
-  echo "━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━"
-  echo "🚀 Starting Dashboard"
-  echo "━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━"
+  print_section "Starting Dashboard"
   echo ""
   echo "Dashboard will be available at: http://${API_HOST}:${DASHBOARD_PORT}"
   echo ""
-  echo "📊 Dashboard Features:"
-  echo "  • Live agent monitoring"
-  echo "  • Process snapshot analysis"
-  echo "  • Anomaly detection & alerts"
-  echo "  • Real-time data streaming"
-  echo "  • CSV/PDF export capability"
+  echo " Dashboard Features:"
+  echo "    - Live agent monitoring"
+  echo "    - Process snapshot analysis"
+  echo "    - Anomaly detection & alerts"
+  echo "    - Real-time data streaming"
+  echo "    - CSV/PDF export capability"
   echo ""
   echo "Starting development server..."
   echo ""
@@ -836,19 +877,19 @@ do_dashboard() {
 
   # Check if server started successfully
   if ps -p $DASHBOARD_PID > /dev/null; then
-    echo "✓ Dashboard started (PID: $DASHBOARD_PID)"
-    echo "✓ Log file: /tmp/dashboard.log"
+    echo "[OK] Dashboard started (PID: $DASHBOARD_PID)"
+    echo "[OK] Log file: /tmp/dashboard.log"
     echo ""
 
     # Try to open in browser
     if command -v xdg-open &> /dev/null; then
       xdg-open "http://${API_HOST}:${DASHBOARD_PORT}" 2>/dev/null &
-      echo "✓ Opening in browser..."
+      echo "[OK] Opening in browser..."
     elif command -v open &> /dev/null; then
       open "http://${API_HOST}:${DASHBOARD_PORT}" 2>/dev/null &
-      echo "✓ Opening in browser..."
+      echo "[OK] Opening in browser..."
     else
-      echo "📍 Open in browser: http://${API_HOST}:${DASHBOARD_PORT}"
+      echo " Open in browser: http://${API_HOST}:${DASHBOARD_PORT}"
     fi
 
     echo ""
@@ -859,13 +900,13 @@ do_dashboard() {
     echo ""
     echo "Press Ctrl+C in the dashboard terminal to stop the server"
   else
-    echo "❌ Failed to start dashboard"
+    echo "[FAIL] Failed to start dashboard"
     echo "Check logs: cat /tmp/dashboard.log"
     return 1
   fi
 
   echo ""
-  read -p "Press Enter to continue..."
+  pause
 }
 
 # ============================================================
@@ -886,32 +927,36 @@ resolve_binary() {
 
 do_reports() {
   print_header
-  echo "📄 Export & Reports"
-  echo ""
-  
-  cat << 'EOF'
-SELECT EXPORT TYPE:
+  print_section "Export & Reports"
 
-  1. PDF Report       - Generate security report (PDF)
-  2. CSV Snapshot     - Export process list (CSV)
-  3. JSON Archive     - Export all data (JSON)
-  4. Syslog Export    - Send to SIEM/logging server
-  Q. Back to main menu
+  cat << 'EOF'
+    ┌─────────────────────────────────────────────────────────────┐
+    │                     E X P O R T  M E N U                     │
+    ├─────────────────────────────────────────────────────────────┤
+    │  1. PDF Report       - Generate security report (PDF)       │
+    │  2. CSV Snapshot     - Export process list (CSV)            │
+    │  3. JSON Archive     - Export all data (JSON)               │
+    │  4. Syslog Export    - Send to SIEM/logging server          │
+    │  Q. Back to main menu                                       │
+    └─────────────────────────────────────────────────────────────┘
 
 EOF
-  
-  printf "Enter choice [1-4, Q]: "
+
+  printf "  Enter choice [1-4, Q]: "
   read report_choice
-  
+
   case $report_choice in
     1)
-      do_pdf_report
+      do_export pdf || true
+      pause
       ;;
     2)
-      do_csv_export
+      do_export csv || true
+      pause
       ;;
     3)
-      do_json_export
+      do_export json || true
+      pause
       ;;
     4)
       do_syslog_export
@@ -920,114 +965,94 @@ EOF
       return
       ;;
     *)
-      echo "Invalid choice"
+      echo "  Invalid choice"
       sleep 1
       do_reports
       ;;
   esac
 }
 
-do_pdf_report() {
-  print_header
-  echo "📄 Generating PDF Report..."
-  echo ""
-  
-  local bin
-  bin=$(resolve_binary)
-  if [ -z "$bin" ]; then
-    echo "❌ Agent binary not found"
-    echo "   Install it first (option 1) or place netsentinel-agent-linux-amd64 next to this script"
-    echo ""
-    read -p "Press Enter to continue..."
-    return 1
-  fi
-  
-  REPORT_FILE="netsentinel-report-$(date +%Y%m%d-%H%M%S).pdf"
-  
-  echo "Report details:"
-  echo "  • Generating from live snapshot"
-  echo "  • Generated: $(date)"
-  echo ""
-  
-  if "$bin" export --format pdf --output "$REPORT_FILE"; then
-    SIZE=$(du -h "$REPORT_FILE" | cut -f1)
-    echo "✅ Report generated: $REPORT_FILE ($SIZE)"
-  else
-    echo "❌ Report generation failed"
-  fi
-  
-  echo ""
-  read -p "Press Enter to continue..."
-}
+# Core export routine. Runs the installed (or bundled) agent binary to produce
+# the requested artifact. Works both from the interactive menu and from the CLI
+# (`netsentinel --export pdf`), so it never calls print_header or pause itself.
+# Optional --output <dir> places the artifact in a directory other than CWD.
+do_export() {
+  local fmt="$1"
+  local out_dir="."
+  shift
+  while [ "$#" -gt 0 ]; do
+    case "$1" in
+      --output|-o)
+        out_dir="${2:-.}"
+        shift 2
+        ;;
+      *)
+        shift
+        ;;
+    esac
+  done
 
-do_csv_export() {
-  print_header
-  echo "📊 Exporting Process Snapshot (CSV)..."
-  echo ""
-  
   local bin
   bin=$(resolve_binary)
   if [ -z "$bin" ]; then
-    echo "❌ Agent binary not found"
-    echo "   Install it first (option 1) or place netsentinel-agent-linux-amd64 next to this script"
-    echo ""
-    read -p "Press Enter to continue..."
+    print_status_fail "Agent binary not found"
+    echo "   Install it first (option 1) or place netsentinel-agent-linux-<arch> next to this script"
     return 1
   fi
-  
-  SNAPSHOT_FILE="processes-$(date +%Y%m%d-%H%M%S).csv"
-  
-  if "$bin" export --format csv --output "$SNAPSHOT_FILE"; then
-    COUNT=$(wc -l < "$SNAPSHOT_FILE")
-    echo "✅ Snapshot exported: $SNAPSHOT_FILE"
-    echo "   Total rows: $((COUNT - 1))"
-  else
-    echo "❌ Could not generate CSV export"
-  fi
-  
-  echo ""
-  read -p "Press Enter to continue..."
-}
+  mkdir -p "$out_dir"
 
-do_json_export() {
-  print_header
-  echo "📦 Exporting JSON Archive..."
-  echo ""
-  
-  local bin
-  bin=$(resolve_binary)
-  if [ -z "$bin" ]; then
-    echo "❌ Agent binary not found"
-    echo "   Install it first (option 1) or place netsentinel-agent-linux-amd64 next to this script"
-    echo ""
-    read -p "Press Enter to continue..."
-    return 1
-  fi
-  
-  ARCHIVE_FILE="netsentinel-archive-$(date +%Y%m%d-%H%M%S).json"
-  
-  if "$bin" export --format json --output "$ARCHIVE_FILE"; then
-    SIZE=$(du -h "$ARCHIVE_FILE" | cut -f1)
-    echo "✅ Archive exported: $ARCHIVE_FILE ($SIZE)"
-  else
-    echo "❌ Could not generate JSON export"
-  fi
-  
-  echo ""
-  read -p "Press Enter to continue..."
+  case "$fmt" in
+    pdf)
+      local file="$out_dir/netsentinel-report-$(date +%Y%m%d-%H%M%S).pdf"
+      echo "  Generating PDF report from live snapshot..."
+      if "$bin" export --format pdf --output "$file"; then
+        print_status_ok "Report generated: $file ($(du -h "$file" | cut -f1))"
+      else
+        print_status_fail "Report generation failed"
+        return 1
+      fi
+      ;;
+    csv)
+      local file="$out_dir/processes-$(date +%Y%m%d-%H%M%S).csv"
+      echo "  Exporting process snapshot (CSV)..."
+      if "$bin" export --format csv --output "$file"; then
+        local count
+        count=$(wc -l < "$file")
+        print_status_ok "Snapshot exported: $file"
+        echo "   Total rows: $((count - 1))"
+      else
+        print_status_fail "Could not generate CSV export"
+        return 1
+      fi
+      ;;
+    json)
+      local file="$out_dir/netsentinel-archive-$(date +%Y%m%d-%H%M%S).json"
+      echo "  Exporting JSON archive..."
+      if "$bin" export --format json --output "$file"; then
+        print_status_ok "Archive exported: $file ($(du -h "$file" | cut -f1))"
+      else
+        print_status_fail "Could not generate JSON export"
+        return 1
+      fi
+      ;;
+    *)
+      echo "  Unknown export format: $fmt"
+      return 1
+      ;;
+  esac
 }
 
 do_syslog_export() {
   print_header
-  echo "🔗 SIEM/Syslog Export"
+  print_section "SIEM/Syslog Export"
   echo ""
-  echo "Configure SIEM integration:"
-  echo "  • Slack: Add webhook in dashboard settings"
-  echo "  • Splunk: Configure HEC endpoint"
-  echo "  • Datadog: Add API key in .env"
-  echo "  • ELK: Enable log forwarding"
+  echo "  Configure SIEM integration:"
+  echo "    - Slack: Add webhook in dashboard settings"
+  echo "    - Splunk: Configure HEC endpoint"
+  echo "    - Datadog: Add API key in .env"
+  echo "    - ELK: Enable log forwarding"
   echo ""
-  read -p "Press Enter to continue..."
+  pause
 }
 
 # ============================================================
@@ -1036,17 +1061,17 @@ do_syslog_export() {
 
 do_license() {
   print_header
-  echo "🔑 License Management"
+  print_section "License Management"
   echo ""
-  
+
   if [ ! -f "$LICENSE_FILE" ]; then
-    echo "❌ License file not found: $LICENSE_FILE"
+    echo "[FAIL] License file not found: $LICENSE_FILE"
     echo ""
-    read -p "Press Enter to continue..."
+    pause
     return
   fi
-  
-  echo "📋 Current License:"
+
+  echo " Current License:"
   echo ""
   jq . "$LICENSE_FILE" | sed 's/^/  /'
   echo ""
@@ -1056,7 +1081,7 @@ do_license() {
   echo "  3. Replace current file"
   echo "  4. Restart agent: sudo systemctl restart netsentinel"
   echo ""
-  read -p "Press Enter to continue..."
+  pause
 }
 
 # ============================================================
@@ -1065,7 +1090,7 @@ do_license() {
 
 do_config() {
   print_header
-  echo "⚙️  Agent Configuration"
+  print_section "Agent Configuration"
   echo ""
 
   # Must match the -config path in the systemd unit. This used to write
@@ -1079,14 +1104,16 @@ do_config() {
   fi
 
   cat << 'EOF'
-SELECT CONFIG ACTION:
-
-  1. Set Agent Mode (passive/active)
-  2. Edit Configuration File
-  Q. Back to main menu
+    ┌─────────────────────────────────────────────────────────────┐
+    │                     C O N F I G  M E N U                     │
+    ├─────────────────────────────────────────────────────────────┤
+    │  1. Set Agent Mode (passive/active)                         │
+    │  2. Edit Configuration File                                 │
+    │  Q. Back to main menu                                       │
+    └─────────────────────────────────────────────────────────────┘
 
 EOF
-  printf "Enter choice [1-2, Q]: "
+  printf "  Enter choice [1-2, Q]: "
   read config_choice
 
   case $config_choice in
@@ -1097,11 +1124,11 @@ EOF
       echo ""
       echo "Opening editor (exit with Ctrl+X when using nano)..."
       sudo nano "$CONFIG_FILE"
-      echo "✅ Configuration saved"
+      echo "[OK] Configuration saved"
       echo "Restarting agent to apply changes..."
       sudo systemctl restart $SERVICE_NAME 2>/dev/null || true
       sleep 2
-      echo "✅ Agent restarted with new configuration"
+      echo "[OK] Agent restarted with new configuration"
       ;;
     Q|q)
       return
@@ -1114,47 +1141,60 @@ EOF
   esac
 
   echo ""
-  read -p "Press Enter to continue..."
+  pause
 }
 
 # Set agent.mode (passive/active) in agent.yaml and restart the service.
+# When called from the CLI (`netsentinel --mode active`) the mode is given as
+# $1 and the function runs non-interactively.
 do_set_mode() {
   print_header
-  echo "⚙️  Agent Execution Mode"
+  print_section "Agent Execution Mode"
   echo ""
 
   local current
   current=$(grep -E '^\s*mode:' "$CONFIG_FILE" | head -1 | awk '{print $2}')
   [ -z "$current" ] && current="passive"
 
-  echo "Current mode: $current"
+  echo "  Current mode: $current"
   echo ""
   echo "  passive  - Monitor and report only (recommended)."
   echo "             Anomalies are logged; remediation actions are dry-run."
   echo "  active   - Monitor AND remediate."
   echo "             Anomalies trigger enforcement actions (block, kill, quarantine)."
   echo ""
-  echo "⚠️  Active mode enforces actions. Ensure the allowlist is correct first."
+  echo "[WARN]  Active mode enforces actions. Ensure the allowlist is correct first."
   echo ""
 
-  read -p "Enter mode [passive/active] (Q to cancel): " new_mode
+  local new_mode="${1:-}"
+  if [ -z "$new_mode" ]; then
+    if [ "$INTERACTIVE" = "1" ]; then
+      read -p "  Enter mode [passive/active] (Q to cancel): " new_mode
+    else
+      print_status_fail "No mode given. Usage: netsentinel --mode passive|active"
+      return 1
+    fi
+  fi
   case "$new_mode" in
     passive|active)
       # Replace the first mode: line (agent.mode) with the new value.
       sudo sed -i "0,/^\s*mode:/s/\s*mode:.*/  mode: $new_mode/" "$CONFIG_FILE"
-      echo "✅ Mode set to: $new_mode"
-      echo "Restarting agent to apply changes..."
+      print_status_ok "Mode set to: $new_mode"
+      echo "  Restarting agent to apply changes..."
       sudo systemctl restart $SERVICE_NAME 2>/dev/null || true
       sleep 2
-      echo "✅ Agent restarted"
+      print_status_ok "Agent restarted"
       ;;
     Q|q)
       return
       ;;
     *)
-      echo "❌ Invalid mode. Use 'passive' or 'active'."
-      sleep 1
-      do_set_mode
+      print_status_fail "Invalid mode. Use 'passive' or 'active'."
+      if [ "$INTERACTIVE" = "1" ]; then
+        sleep 1
+        do_set_mode "$1"
+      fi
+      return 1
       ;;
   esac
 }
@@ -1165,24 +1205,25 @@ do_set_mode() {
 
 do_logs() {
   print_header
-  echo "📋 Logs & Debugging"
-  echo ""
-  
-  cat << 'EOF'
-SELECT LOG VIEW:
+  print_section "Logs & Debugging"
 
-  1. Recent Logs      - Last 20 lines
-  2. Follow Logs      - Real-time (Ctrl+C to stop)
-  3. Error Only       - Show only errors
-  4. Today's Logs     - Logs from today
-  5. System Info      - Agent system info
-  Q. Back
+  cat << 'EOF'
+    ┌─────────────────────────────────────────────────────────────┐
+    │                       L O G  M E N U                         │
+    ├─────────────────────────────────────────────────────────────┤
+    │  1. Recent Logs      - Last 20 lines                        │
+    │  2. Follow Logs      - Real-time (Ctrl+C to stop)           │
+    │  3. Error Only       - Show only errors                     │
+    │  4. Today's Logs     - Logs from today                      │
+    │  5. System Info      - Agent system info                    │
+    │  Q. Back                                                    │
+    └─────────────────────────────────────────────────────────────┘
 
 EOF
-  
-  printf "Enter choice [1-5, Q]: "
+
+  printf "  Enter choice [1-5, Q]: "
   read log_choice
-  
+
   case $log_choice in
     1)
       echo ""
@@ -1230,9 +1271,9 @@ EOF
       do_logs
       ;;
   esac
-  
+
   echo ""
-  read -p "Press Enter to continue..."
+  pause
 }
 
 # ============================================================
@@ -1241,62 +1282,62 @@ EOF
 
 do_help() {
   print_header
+  print_section "Help & Documentation"
   # Unquoted heredoc: ports and paths below must reflect the values this run is
   # actually using, not the defaults they happened to have when this was written.
   cat << EOF
-📚 NetSentinel Agent - Help & Documentation
-
 QUICK START:
-  1. Install:   Option 1 (Installation wizard)
-  2. Start:     Option 3 (Start service)
-  3. Monitor:   Option 6 (Live monitor)
-  4. Dashboard: Option 7 (Open web UI)
+  1. Install:   netsentinel --install   (or Option 1 in the menu)
+  2. Start:     netsentinel --start     (or Option 3)
+  3. Monitor:   netsentinel --monitor   (or Option 6)
+  4. Dashboard: netsentinel --dashboard (or Option 7)
+  5. Reports:   netsentinel --export pdf (or Option 8)
 
 KEY FEATURES:
-  ✓ Real-time process monitoring
-  ✓ Shadow API detection (unauthorized ports)
-  ✓ Privilege escalation detection
-  ✓ Process behavior analysis
-  ✓ Socket access tracking
-  ✓ Anomaly flagging & alerts
-  ✓ Passive/Active mode (Option 10 → Set Agent Mode)
+  - Real-time process monitoring
+  - Shadow API detection (unauthorized ports)
+  - Privilege escalation detection
+  - Process behavior analysis
+  - Socket access tracking
+  - Anomaly flagging & alerts
+  - Passive/Active mode (netsentinel --mode)
 
 TROUBLESHOOTING:
   Problem: Agent won't start
-    → Check logs: sudo journalctl -u $SERVICE_NAME -n 20
-    → Verify license: ls -l $INSTALL_DIR/LICENSE.json
+    - Check logs: sudo journalctl -u $SERVICE_NAME -n 20
+    - Verify license: ls -l $INSTALL_DIR/LICENSE.json
 
   Problem: No data in dashboard
-    → Check API: curl $API_URL/health
-    → Check agent: sudo systemctl status $SERVICE_NAME
+    - Check API: curl $API_URL/health
+    - Check agent: sudo systemctl status $SERVICE_NAME
 
   Problem: High CPU/Memory
-    → Check logs for errors
-    → Adjust collector.interval in $CONFIG_DIR/agent.yaml
+    - Check logs for errors
+    - Adjust collector.interval in $CONFIG_DIR/agent.yaml
 
 CONFIGURATION:
-  • Config file: $CONFIG_DIR/agent.yaml
-  • Environment: $ENV_FILE
-  • Logs: $AGENT_LOG
-  • License: $INSTALL_DIR/LICENSE.json
+  - Config file: $CONFIG_DIR/agent.yaml
+  - Environment: $ENV_FILE
+  - Logs: $AGENT_LOG
+  - License: $INSTALL_DIR/LICENSE.json
 
 PORTS:
-  • Gateway (REST):   $GATEWAY_PORT
-  • Telemetry (gRPC): $GRPC_PORT
-  • Dashboard:        $DASHBOARD_PORT
+  - Gateway (REST):   $GATEWAY_PORT
+  - Telemetry (gRPC): $GRPC_PORT
+  - Dashboard:        $DASHBOARD_PORT
 
 SUPPORT:
-  • Email: support@netsentinel.io
-  • Docs: See included INSTALL.md and GUIDES
+  - Email: support@netsentinel.io
+  - Docs: See included INSTALL.md and GUIDES
 
 VERSION:
   Agent: $VERSION
   License: Ed25519 signed
 
 EOF
-  
+
   echo ""
-  read -p "Press Enter to continue..."
+  pause
 }
 
 # ============================================================
@@ -1305,28 +1346,27 @@ EOF
 
 do_reinstall() {
   print_header
-  echo "🔄 Reinstall Agent"
+  print_section "Reinstall Agent"
+  echo "[WARN]  This will:"
+  echo "    - Stop the current agent"
+  echo "    - Backup current config"
+  echo "    - Clean install everything"
   echo ""
-  echo "⚠️  This will:"
-  echo "   • Stop the current agent"
-  echo "   • Backup current config"
-  echo "   • Clean install everything"
+
+  read -p "  Continue? (y/N): " -n 1 -r
   echo ""
-  
-  read -p "Continue? (y/N): " -n 1 -r
-  echo ""
-  
+
   if [[ $REPLY =~ ^[Yy]$ ]]; then
     echo ""
     echo "Stopping service..."
     sudo systemctl stop $SERVICE_NAME 2>/dev/null || true
-    
+
     echo "Backing up config..."
     sudo cp "$CONFIG_DIR/agent.yaml" "$CONFIG_DIR/agent.yaml.bak" 2>/dev/null || true
 
     echo "Cleaning old files..."
     sudo rm -f "$AGENT_DEST" 2>/dev/null || true
-    
+
     echo "Running fresh install..."
     do_install
   else
@@ -1337,8 +1377,7 @@ do_reinstall() {
 
 do_update() {
   print_header
-  echo "📦 Update Agent"
-  echo ""
+  print_section "Update Agent"
   echo "Current version: $VERSION"
   echo "Latest version: Check online"
   echo ""
@@ -1347,7 +1386,122 @@ do_update() {
   echo "  2. Copy to current directory"
   echo "  3. Run option 13 (Reinstall)"
   echo ""
-  read -p "Press Enter to continue..."
+  pause
+}
+
+# ============================================================
+# CLI MODE
+# ============================================================
+# When installed (`netsentinel` -> /opt/netsentinel/start.sh) the script
+# doubles as a command-line utility that works from any directory:
+#
+#   netsentinel --export pdf          Generate PDF security report
+#   netsentinel --status              Show agent status & health
+#   netsentinel --start|--stop|--restart
+#   netsentinel --mode passive|active Set agent execution mode
+#   netsentinel --monitor             Tail live agent logs
+#   netsentinel --logs                Show recent logs
+#   netsentinel --install             First-time installation wizard
+#   netsentinel --version             Print version
+#   netsentinel --help                This help
+#
+# Run with no arguments to enter the interactive menu.
+
+usage() {
+  print_header
+  cat << EOF
+USAGE
+  netsentinel [command]
+
+COMMANDS
+  (no args)          Interactive control menu
+  --export <fmt>     Generate a report: pdf | csv | json
+  --status           Show agent status & health
+  --start            Start the agent service
+  --stop             Stop the agent service
+  --restart          Restart the agent service
+  --mode <m>         Set agent mode: passive | active
+  --monitor          Follow live agent logs (Ctrl+C to stop)
+  --logs             Show the last 20 log lines
+  --install          Run the installation wizard
+  --dashboard        Setup and launch the web dashboard
+  --version          Print version and exit
+  --help             Show this help
+
+EXAMPLES
+  netsentinel --export pdf
+  netsentinel --export csv --output /tmp
+  netsentinel --mode active
+  netsentinel --status
+
+ENVIRONMENT
+  INSTALL_DIR, CONFIG_DIR, GATEWAY_PORT, DASHBOARD_PORT may be overridden
+  to relocate the install or change default ports.
+
+EOF
+}
+
+cli_main() {
+  case "${1:-}" in
+    "")
+      main
+      ;;
+    --export)
+      shift
+      do_export "$@"
+      ;;
+    --status)
+      do_status
+      ;;
+    --start)
+      do_start
+      ;;
+    --stop)
+      do_stop
+      ;;
+    --restart)
+      do_restart
+      ;;
+    --mode)
+      shift
+      do_set_mode "$1"
+      ;;
+    --monitor)
+      do_monitor
+      ;;
+    --logs)
+      do_logs_quick
+      ;;
+    --install)
+      do_install
+      ;;
+    --dashboard)
+      do_dashboard
+      ;;
+    --version|-v)
+      echo "NetSentinel Agent v$VERSION"
+      ;;
+    --help|-h|help)
+      usage
+      ;;
+    *)
+      echo "Unknown command: ${1:-}"
+      usage
+      return 1
+      ;;
+  esac
+}
+
+# Non-interactive one-shot: last 20 log lines without the menu.
+do_logs_quick() {
+  if systemctl is-active --quiet $SERVICE_NAME 2>/dev/null; then
+    sudo journalctl -u $SERVICE_NAME -n 20 --no-pager
+  elif [ -f "$AGENT_LOG" ]; then
+    tail -20 "$AGENT_LOG"
+  else
+    print_status_fail "No logs available (service not running)"
+    return 1
+  fi
 }
 
 # ============================================================
@@ -1358,25 +1512,25 @@ main() {
   while true; do
     print_header
     print_menu
-    
+
     read choice
-    
+
     case $choice in
-      1)  do_install ;;
-      2)  do_status ;;
-      3)  do_start ;;
-      4)  do_stop ;;
-      5)  do_restart ;;
-      6)  do_monitor ;;
-      7)  do_dashboard ;;
-      8)  do_reports ;;
-      9)  do_license ;;
-      10) do_config ;;
-      11) do_logs ;;
-      12) do_help ;;
-      13) do_reinstall ;;
-      14) do_update ;;
-      Q|q) 
+      1)  do_install   || true ;;
+      2)  do_status    || true ;;
+      3)  do_start     || true ;;
+      4)  do_stop      || true ;;
+      5)  do_restart   || true ;;
+      6)  do_monitor   || true ;;
+      7)  do_dashboard || true ;;
+      8)  do_reports   || true ;;
+      9)  do_license   || true ;;
+      10) do_config    || true ;;
+      11) do_logs      || true ;;
+      12) do_help      || true ;;
+      13) do_reinstall || true ;;
+      14) do_update    || true ;;
+      Q|q)
         echo ""
         echo "Goodbye!"
         exit 0
@@ -1391,5 +1545,10 @@ main() {
 
 # Run main (only when invoked directly, so the script can be sourced by tests)
 if [ "${BASH_SOURCE[0]}" = "$0" ]; then
-  main
+  if [ "$#" -gt 0 ]; then
+    INTERACTIVE=0
+    cli_main "$@"
+  else
+    main
+  fi
 fi

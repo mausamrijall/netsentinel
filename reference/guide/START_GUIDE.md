@@ -67,6 +67,53 @@ sudo ./start.sh --install
 ./start.sh --help
 ```
 
+### The `netsentinel` Command (callable from anywhere)
+
+After installation, `start.sh` is copied to `/opt/netsentinel/netsentinel`
+and symlinked as `/usr/local/bin/netsentinel`, so every mode below can be
+run from any directory without pointing at the script:
+
+```bash
+# Generate a PDF security report in the current directory
+netsentinel --export pdf
+
+# Export a CSV process snapshot
+netsentinel --export csv
+
+# Export a full JSON archive
+netsentinel --export json
+
+# Write the report to a specific directory
+netsentinel --export pdf --output /tmp/reports
+
+# Service control
+netsentinel --start
+netsentinel --stop
+netsentinel --restart
+
+# Set execution mode (passive = monitor/report, active = remediate)
+netsentinel --mode active
+
+# Status, logs, monitoring
+netsentinel --status
+netsentinel --logs
+netsentinel --monitor
+
+# Setup/launch the web dashboard
+netsentinel --dashboard
+
+# Version and help
+netsentinel --version
+netsentinel --help
+```
+
+Every non-interactive mode exits with a status code (0 on success) so it
+can be scripted and used in cron jobs, e.g. a nightly PDF report:
+
+```bash
+0 2 * * * netsentinel --export pdf --output /var/backups/netsentinel
+```
+
 ---
 
 ## 🎯 Main Menu Options
@@ -81,6 +128,7 @@ Automated installation wizard that:
 - ✓ Verifies license cryptographically
 - ✓ Creates default configuration
 - ✓ Sets up systemd auto-start service
+- ✓ Installs the `netsentinel` command (`/usr/local/bin/netsentinel`)
 
 ```bash
 # Interactive installer
@@ -236,8 +284,15 @@ Features:
 **Generate and export data in multiple formats**
 
 ```bash
+# Interactive menu
 sudo ./start.sh
 → Select Option 8: Export & Reports
+
+# Or directly from anywhere
+netsentinel --export pdf
+netsentinel --export csv
+netsentinel --export json
+netsentinel --export pdf --output /tmp/reports
 ```
 
 Reports are generated **locally by the agent binary** from a live snapshot — no server or database connection is required, so exports work on every installed agent.
@@ -679,6 +734,12 @@ sudo systemctl restart netsentinel
 sudo systemctl status netsentinel
 sudo systemctl enable netsentinel
 sudo systemctl disable netsentinel
+
+# Or use the netsentinel command (installed to /usr/local/bin)
+netsentinel --start
+netsentinel --stop
+netsentinel --restart
+netsentinel --status
 ```
 
 ### Log Viewing Shortcuts
