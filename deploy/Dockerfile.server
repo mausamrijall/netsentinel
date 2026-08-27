@@ -7,6 +7,10 @@ WORKDIR /build
 # Copy go mod files
 COPY go.mod go.sum ./
 
+# The mgo replace directives point at in-repo modules; copy them before
+# downloading so `go mod download` can resolve the replacements.
+COPY mgo ./mgo
+
 # Download dependencies
 RUN go mod download
 

@@ -310,8 +310,9 @@ func (hs *HTTPServer) handleGetNodes(w http.ResponseWriter, r *http.Request) {
 
 	hosts := make([]HostInfo, 0, len(agents))
 	for _, agent := range agents {
-		// Get latest snapshot for this agent
-		snapshot, _ := hs.repo.GetLatestSnapshot(agent.AgentID)
+		// Get latest snapshot for this agent. Snapshots are stored under the
+		// agent's host_id (machine hostname), not the license company ID.
+		snapshot, _ := hs.repo.GetLatestSnapshot(agent.Hostname)
 		sockCount := 0
 		procCount := 0
 		if snapshot != nil {
@@ -326,7 +327,7 @@ func (hs *HTTPServer) handleGetNodes(w http.ResponseWriter, r *http.Request) {
 			LastSeen:       agent.LastSeen,
 			SocketsCount:   sockCount,
 			ProcessCount:   procCount,
-			AnomaliesCount: hs.unresolvedAnomalyCount(agent.AgentID),
+			AnomaliesCount: hs.unresolvedAnomalyCount(agent.Hostname),
 		})
 	}
 
@@ -877,13 +878,13 @@ func (ab *AlertBroadcaster) stop() {
 
 // IngestRequest is the payload sent by the agent on each collection cycle.
 type IngestRequest struct {
-	AgentID    string                `json:"agent_id"`
-	HostID     string                `json:"host_id"`
-	SequenceNo int64                 `json:"sequence_no"`
-	Timestamp  int64                 `json:"timestamp"`
-	Hash       string                `json:"hash"`
-	Sockets    json.RawMessage       `json:"sockets"`
-	Processes  json.RawMessage       `json:"processes"`
+	AgentID    string          `json:"agent_id"`
+	HostID     string          `json:"host_id"`
+	SequenceNo int64           `json:"sequence_no"`
+	Timestamp  int64           `json:"timestamp"`
+	Hash       string          `json:"hash"`
+	Sockets    json.RawMessage `json:"sockets"`
+	Processes  json.RawMessage `json:"processes"`
 }
 
 // handleIngestSnapshot accepts POST /api/v1/snapshots from agents.
@@ -910,12 +911,14 @@ func (hs *HTTPServer) handleIngestSnapshot(w http.ResponseWriter, r *http.Reques
 	}
 
 	rec := db.SnapshotRecord{
-		AgentNodeID:  agent.ID,
-		HostID:       req.HostID,
-		SequenceNo:   req.SequenceNo,
-		Timestamp:    time.Unix(0, req.Timestamp),
-		SnapshotHash: req.Hash,
-		Data:         datatypes.JSON(req.Sockets),
+		AgentNodeID:    agent.ID,
+		HostID:         req.HostID,
+		SequenceNo:     req.SequenceNo,
+		Timestamp:      time.Unix(0, req.Timestamp),
+		SnapshotHash:   req.Hash,
+		SocketsCount:   countJSONArray(req.Sockets),
+		ProcessesCount: countJSONArray(req.Processes),
+		Data:           datatypes.JSON(req.Sockets),
 	}
 	if err := hs.repo.BatchInsertSnapshots([]db.SnapshotRecord{rec}, 1); err != nil {
 		hs.writeError(w, http.StatusInternalServerError, "snapshot storage failed", 500)
@@ -925,4 +928,23 @@ func (hs *HTTPServer) handleIngestSnapshot(w http.ResponseWriter, r *http.Reques
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(http.StatusCreated)
 	json.NewEncoder(w).Encode(SuccessResponse{Message: "snapshot accepted"})
+}
+
+// countJSONArray returns the number of elements in a JSON array payload, or
+// the number of keys when the payload is an object (processes arrive as a
+// PID->info map). A missing or malformed payload counts as zero so bad ingest
+// requests never fail the snapshot write.
+func countJSONArray(raw json.RawMessage) int {
+	if len(raw) == 0 {
+		return 0
+	}
+	var items []json.RawMessage
+	if err := json.Unmarshal(raw, &items); err == nil {
+		return len(items)
+	}
+	var obj map[string]json.RawMessage
+	if err := json.Unmarshal(raw, &obj); err == nil {
+		return len(obj)
+	}
+	return 0
 }

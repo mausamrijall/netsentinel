@@ -4,8 +4,8 @@ import (
 	"fmt"
 	"time"
 
-	"gorm.io/gorm/clause"
 	"gorm.io/gorm"
+	"gorm.io/gorm/clause"
 )
 
 // SetupHypertables configures TimescaleDB hypertables for time-series tables
@@ -137,6 +137,7 @@ func (r *Repository) DB() *gorm.DB {
 // CreateOrUpdateAgent creates or updates an agent node
 func (r *Repository) CreateOrUpdateAgent(agent *AgentNode) error {
 	return r.db.Clauses(clause.OnConflict{
+		Columns:   []clause.Column{{Name: "agent_id"}},
 		UpdateAll: true,
 	}).Create(agent).Error
 }
@@ -149,7 +150,9 @@ func (r *Repository) BatchInsertSnapshots(snapshots []SnapshotRecord, batchSize 
 	if batchSize <= 0 {
 		batchSize = 1000
 	}
-	return r.db.CreateInBatches(snapshots, batchSize).Error
+	return r.db.Clauses(clause.OnConflict{
+		DoNothing: true,
+	}).CreateInBatches(snapshots, batchSize).Error
 }
 
 // BatchInsertAnomalies inserts multiple anomalies efficiently

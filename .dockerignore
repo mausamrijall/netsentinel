@@ -1,0 +1,26 @@
+# Build artifacts
+bin/
+agent
+cli
+server
+*.zip
+
+# VCS
+.git/
+.gitignore
+
+# Dashboard node_modules & build output
+dashboard/node_modules/
+dashboard/.next/
+dashboard/.env.local
+
+# Delivery packages (large)
+delivery/
+
+# Go build cache
+*.prof
+coverage.out
+
+# Docs & reference (not needed for build)
+reference/
+docs/

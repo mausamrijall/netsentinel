@@ -38,9 +38,9 @@ COPY dashboard/package*.json ./
 # Install production dependencies only
 RUN npm ci --only=production
 
-# Copy built application
+# Copy built application. There is no public/ dir for static assets, so only
+# the .next output is needed.
 COPY --from=builder /app/.next ./.next
-COPY --from=builder /app/public ./public
 
 EXPOSE 3000
 
