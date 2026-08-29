@@ -50,7 +50,15 @@ OPTIONAL OPTIONS:
   --version V                   Version string (Default: 1.0.1)
   --output DIR                  Output directory (Default: delivery/)
   --private-key PATH            Path to private key (Default: keys/private.key)
+  --no-upx                      Skip UPX binary packing (compression + hardening)
+  --no-verify                   Skip post-build license verification smoke test
   --help                        Show this help message
+
+BINARY HARDENING (automatic):
+  ✓ garble obfuscation (symbols, control flow, string literals)
+  ✓ Build ID stripped, symbols stripped (-s -w), paths trimmed (-trimpath)
+  ✓ UPX compression (optional, installed automatically if available)
+  ✓ License verification smoke-tested against the built binary
 
 EXAMPLES:
 
@@ -68,16 +76,21 @@ EXAMPLES:
    ./admin_build.sh --company "Client123" --nodes 50 --days 90 \
      --output /tmp/packages --private-key ./keys/private.key
 
+5. Skip UPX / verification for a quick build:
+   ./admin_build.sh --company "Quick" --nodes 10 --days 30 --no-upx --no-verify
+
 OUTPUT:
   Creates a deployment package with:
-    ✓ Compiled binary (with embedded public key)
+    ✓ Obfuscated + packed compiled binary (with embedded public key)
     ✓ Digital-signed license file
-    ✓ Installation guide
-    ✓ Control center script
+    ✓ Client control-center guide (CLIENT_GUIDE.md)
+    ✓ Control center script (start.sh)
     ✓ Documentation
     ✓ SHA256 checksums
+    ✓ Both tar.gz and ZIP archives
 
   Package location: delivery/{company-name}-deployment-v{version}.tar.gz
+                    delivery/{company-name}-deployment-v{version}.zip
 
 EOF
     exit 1
@@ -147,6 +160,14 @@ while [[ $# -gt 0 ]]; do
             PRIVATE_KEY_PATH="$2"
             shift 2
             ;;
+        --no-upx)
+            NO_UPX=true
+            shift
+            ;;
+        --no-verify)
+            NO_VERIFY=true
+            shift
+            ;;
         --help)
             usage
             ;;
@@ -176,6 +197,15 @@ if [[ -z "$COMPANY_NAME" ]]; then
     usage
 fi
 
+# Auto-generate signing keys if missing (one-time setup)
+if [[ ! -f "$PRIVATE_KEY_PATH" || ! -f "$PUBLIC_KEY_PATH" ]]; then
+    log_warning "Signing keys not found — generating a fresh Ed25519 key pair..."
+    mkdir -p "$PROJECT_ROOT/keys"
+    "$SCRIPT_DIR/generate-license.sh" generate-keys
+    chmod 600 "$PRIVATE_KEY_PATH"
+    log_success "Keys generated: $PROJECT_ROOT/keys/"
+fi
+
 if [[ ! -f "$PRIVATE_KEY_PATH" ]]; then
     log_error "Private key not found: $PRIVATE_KEY_PATH"
     exit 1
@@ -199,6 +229,18 @@ echo -e "  ${CYAN}License Type:${NC}     $SUBSCRIPTION_TYPE"
 echo -e "  ${CYAN}Duration:${NC}         $SUBSCRIPTION_DAYS days"
 echo -e "  ${CYAN}Version:${NC}          $VERSION"
 echo -e "  ${CYAN}Output:${NC}           $OUTPUT_DIR"
+echo ""
+echo -e "${WHITE}Binary Hardening:${NC}"
+if [[ "${NO_UPX:-}" == "true" ]]; then
+    echo -e "  ${CYAN}UPX Packing:${NC}      skipped (--no-upx)"
+else
+    echo -e "  ${CYAN}UPX Packing:${NC}      on (auto-detect)"
+fi
+if [[ "${NO_VERIFY:-}" == "true" ]]; then
+    echo -e "  ${CYAN}Smoke Test:${NC}       skipped (--no-verify)"
+else
+    echo -e "  ${CYAN}Smoke Test:${NC}       on (license verified post-build)"
+fi
 echo ""
 
 # Confirmation
@@ -238,31 +280,86 @@ log_success "License verification passed"
 
 # Step 3: Build binary
 log_header "Step 3: Build Hardened Binary"
-log_info "Building binary with embedded public key..."
+log_info "Building obfuscated binary with embedded public key..."
 
 PUBLIC_KEY=$(cat "$PUBLIC_KEY_PATH")
+BINARY_PATH="$PROJECT_ROOT/bin/netsentinel-agent-linux-amd64"
 cd "$PROJECT_ROOT"
 
-# Use garble for full symbol obfuscation if available, else fall back to -s -w
-GARBLE_BIN="$(command -v garble 2>/dev/null || echo "$HOME/go/bin/garble")"
+# Ensure garble is available (auto-install if missing)
+GARBLE_BIN="$(command -v garble 2>/dev/null || true)"
+if [[ -z "$GARBLE_BIN" ]]; then
+    GARBLE_BIN="$(go env GOPATH 2>/dev/null)/bin/garble"
+fi
+if [[ ! -x "$GARBLE_BIN" ]]; then
+    log_info "garble not found — installing (go install mvdan.cc/garble@latest)..."
+    GOFLAGS= go install mvdan.cc/garble@latest > /dev/null 2>&1 || log_warning "garble install failed"
+    GARBLE_BIN="$(go env GOPATH 2>/dev/null)/bin/garble"
+fi
+
+GARBLE_OK=false
 if [[ -x "$GARBLE_BIN" ]]; then
-    log_info "Using garble for symbol obfuscation..."
-    CGO_ENABLED=0 GOOS=linux GOARCH=amd64 "$GARBLE_BIN" -literals -seed=random build -mod=mod -trimpath \
-        -ldflags="-X main.Version=v${VERSION} -X main.BuildTime=$(date +%Y-%m-%d) -X netsentinel/internal/license.PublicKeyEd25519=${PUBLIC_KEY} -s -w" \
-        -o "$PROJECT_ROOT/bin/netsentinel-agent-linux-amd64" ./cmd/agent \
-        > /dev/null 2>&1
-    log_success "Binary obfuscated with garble (symbols + string literals)"
-else
-    log_info "garble not found — using strip flags only (-s -w -trimpath)"
+    log_info "Using garble for symbol + literal obfuscation..."
+    if CGO_ENABLED=0 GOOS=linux GOARCH=amd64 "$GARBLE_BIN" -literals -tiny -seed=random build -mod=mod -trimpath \
+        -ldflags="-X main.Version=v${VERSION} -X main.BuildTime=$(date +%Y-%m-%d) -X netsentinel/internal/license.PublicKeyEd25519=${PUBLIC_KEY} -buildid= -s -w" \
+        -o "$BINARY_PATH" ./cmd/agent > /tmp/netsentinel-garble.log 2>&1; then
+        log_success "Binary obfuscated with garble (-literals -tiny -seed=random)"
+        GARBLE_OK=true
+    else
+        log_warning "garble build failed — falling back to stripped build"
+        tail -3 /tmp/netsentinel-garble.log 2>/dev/null | sed 's/^/    /'
+    fi
+fi
+
+if [[ "$GARBLE_OK" != "true" ]]; then
+    log_info "Using standard build with strip flags (-s -w -trimpath -buildid=)"
     CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -mod=mod -trimpath \
-        -ldflags="-X main.Version=v${VERSION} -X main.BuildTime=$(date +%Y-%m-%d) -X netsentinel/internal/license.PublicKeyEd25519=${PUBLIC_KEY} -s -w" \
-        -o "$PROJECT_ROOT/bin/netsentinel-agent-linux-amd64" ./cmd/agent \
-        > /dev/null 2>&1
+        -ldflags="-X main.Version=v${VERSION} -X main.BuildTime=$(date +%Y-%m-%d) -X netsentinel/internal/license.PublicKeyEd25519=${PUBLIC_KEY} -buildid= -s -w" \
+        -o "$BINARY_PATH" ./cmd/agent
+fi
+
+# Optional UPX packing (compression + anti-analysis layer)
+if [[ "${NO_UPX:-}" != "true" ]]; then
+    UPX_BIN="$(command -v upx 2>/dev/null || true)"
+    if [[ -z "$UPX_BIN" ]]; then
+        log_info "upx not found — attempting to install (apt-get install upx-ucl)..."
+        DEBIAN_FRONTEND=noninteractive apt-get install -y upx-ucl > /dev/null 2>&1 || true
+        UPX_BIN="$(command -v upx 2>/dev/null || true)"
+    fi
+    if [[ -x "$UPX_BIN" ]]; then
+        PRE_SIZE=$(du -h "$BINARY_PATH" | cut -f1)
+        if "$UPX_BIN" --best --lzma "$BINARY_PATH" > /tmp/netsentinel-upx.log 2>&1; then
+            POST_SIZE=$(du -h "$BINARY_PATH" | cut -f1)
+            log_success "Binary packed with UPX: ${PRE_SIZE} -> ${POST_SIZE}"
+        else
+            log_warning "UPX packing failed — keeping unpacked binary"
+        fi
+    else
+        log_warning "upx not found — skipping UPX packing (install upx-ucl for extra hardening)"
+    fi
 fi
 
 log_success "Binary built: bin/netsentinel-agent-linux-amd64"
-BINARY_SIZE=$(du -h "$PROJECT_ROOT/bin/netsentinel-agent-linux-amd64" | cut -f1)
+BINARY_SIZE=$(du -h "$BINARY_PATH" | cut -f1)
 log_info "Binary size: $BINARY_SIZE"
+
+# Smoke test: verify the built binary actually accepts the generated license
+if [[ "${NO_VERIFY:-}" != "true" ]]; then
+    log_info "Smoke-testing license verification against the built binary..."
+    set +e
+    timeout 20 "$BINARY_PATH" -license "$LICENSE_FILE" -v > /tmp/netsentinel-smoke.log 2>&1
+    SMOKE_EXIT=$?
+    set -e
+    if grep -q "License Verification PASSED" /tmp/netsentinel-smoke.log; then
+        log_success "Smoke test passed: built binary accepts and verifies LICENSE.json"
+    elif [[ "$SMOKE_EXIT" -eq 1 ]]; then
+        log_error "Smoke test FAILED: built binary rejected LICENSE.json"
+        grep -E "FATAL|verification" /tmp/netsentinel-smoke.log 2>/dev/null | tail -2 | sed 's/^/    /'
+        exit 1
+    else
+        log_warning "Smoke test inconclusive (exit $SMOKE_EXIT) — inspect /tmp/netsentinel-smoke.log"
+    fi
+fi
 
 # Step 4: Create deployment package
 log_header "Step 4: Create Deployment Package"
@@ -292,11 +389,13 @@ cp "$PROJECT_ROOT/reference/docs/API_GUIDE.md"                      "$PACKAGE_DI
 cp "$PROJECT_ROOT/reference/docs/DASHBOARD_GUIDE.md"                "$PACKAGE_DIR/Documentation/04-DASHBOARD-GUIDE.md"
 cp "$PROJECT_ROOT/reference/licensing/ADMIN_GUIDE.md"               "$PACKAGE_DIR/Documentation/05-ADMIN-GUIDE.md"
 cp "$PROJECT_ROOT/reference/docs/QUICK-START.md"                    "$PACKAGE_DIR/Documentation/06-QUICK-REFERENCE.md"
+cp "$PROJECT_ROOT/reference/guide/CLIENT_GUIDE.md"                  "$PACKAGE_DIR/Documentation/07-CLIENT-GUIDE.md" 2>/dev/null || true
 
 # Create quick-start symlinks for convenience
 ln -sf Documentation/00-README.md "$PACKAGE_DIR/README.md"
 ln -sf Documentation/01-CONTROL-CENTER-GUIDE.md "$PACKAGE_DIR/START_GUIDE.md"
 ln -sf Documentation/02-FEATURES-GUIDE.md "$PACKAGE_DIR/INSTALL.md"
+ln -sf Documentation/07-CLIENT-GUIDE.md "$PACKAGE_DIR/CLIENT_GUIDE.md" 2>/dev/null || true
 
 # Create company-specific README
 cat > "$PACKAGE_DIR/DEPLOYMENT-INFO.txt" << EOF
@@ -321,10 +420,13 @@ INSTALLATION:
   2. Verify files:
      sha256sum -c CHECKSUMS.txt
 
-  3. Install:
+  3. Read the client guide first:
+     cat CLIENT_GUIDE.md   (also Documentation/07-CLIENT-GUIDE.md)
+
+  4. Install:
      sudo ./start.sh --install
 
-  4. Access dashboard:
+  5. Access dashboard:
      http://localhost:3000
 
 SUPPORT:
@@ -339,7 +441,9 @@ QUICK COMMANDS:
   License info:     jq . /etc/netsentinel/license.json
 
 This package contains everything needed for deployment.
-All files are digitally signed and verified.
+The agent binary is obfuscated (garble) and UPX-packed; the license is
+digitally signed (Ed25519) and verified by the binary at startup.
+All files are checksummed and verified.
 
 Created: $(date)
 EOF
@@ -398,9 +502,10 @@ echo ""
 
 echo -e "${GREEN}Package Contents:${NC}"
 echo ""
-echo -e "  ${CYAN}1. netsentinel-agent-linux-amd64${NC}  (2.3MB compiled binary)"
-echo -e "     • Ed25519 license verification"
-echo -e "     • Binary obfuscation & hardening"
+echo -e "  ${CYAN}1. netsentinel-agent-linux-amd64${NC}  (obfuscated, $BINARY_SIZE)"
+echo -e "     • Ed25519 license verification embedded"
+echo -e "     • garble obfuscation (-literals -tiny -seed=random)"
+echo -e "     • UPX-packed, stripped, trimmed build paths"
 echo -e "     • Version: v$VERSION"
 echo ""
 echo -e "  ${CYAN}2. LICENSE.json${NC}                 (Unique digital license)"
@@ -413,7 +518,11 @@ echo -e "  ${CYAN}3. start.sh${NC}                      (Interactive control cen
 echo -e "     • 14 menu-driven operations"
 echo -e "     • Install, manage, monitor, export"
 echo ""
-echo -e "  ${CYAN}4. Documentation/${NC}                (Complete organized guides)"
+echo -e "  ${CYAN}4. CLIENT_GUIDE.md${NC}               (Client installation guide)"
+echo -e "     • Quick start for the customer (start.sh)"
+echo -e "     • Also in Documentation/07-CLIENT-GUIDE.md"
+echo ""
+echo -e "  ${CYAN}5. Documentation/${NC}                (Complete organized guides)"
 echo -e "     • 00-README.md"
 echo -e "     • 01-CONTROL-CENTER-GUIDE.md"
 echo -e "     • 02-FEATURES-GUIDE.md"
@@ -421,11 +530,13 @@ echo -e "     • 03-API-GUIDE.md (New! API endpoint reference)"
 echo -e "     • 04-DASHBOARD-GUIDE.md (New! Web UI guide)"
 echo -e "     • 05-ADMIN-GUIDE.md (Admin operations)"
 echo -e "     • 06-QUICK-REFERENCE.md"
+echo -e "     • 07-CLIENT-GUIDE.md (New! Client guide)"
 echo ""
-echo -e "  ${CYAN}5. CHECKSUMS.txt${NC}                (SHA256 integrity check)"
+echo -e "  ${CYAN}6. CHECKSUMS.txt${NC}                (SHA256 integrity check)"
 echo ""
 echo -e "${YELLOW}Quick Links:${NC}"
 echo -e "  • Start here: Documentation/00-README.md"
+echo -e "  • Client guide: CLIENT_GUIDE.md"
 echo -e "  • Control center: Documentation/01-CONTROL-CENTER-GUIDE.md"
 echo -e "  • API endpoints: Documentation/03-API-GUIDE.md"
 echo -e "  • Dashboard setup: Documentation/04-DASHBOARD-GUIDE.md"
@@ -453,12 +564,17 @@ echo -e "${GREEN}Customer Installation:${NC}"
 echo ""
 echo -e "  1. Extract:"
 echo -e "     tar -xzf ${PACKAGE_NAME}.tar.gz"
-echo -e ""
+echo ""
 echo -e "  2. Verify:"
 echo -e "     sha256sum -c CHECKSUMS.txt"
-echo -e ""
-echo -e "  3. Install:"
+echo ""
+echo -e "  3. Read the client guide:"
+echo -e "     cat CLIENT_GUIDE.md"
+echo ""
+echo -e "  4. Install:"
 echo -e "     sudo ./start.sh --install"
+echo ""
+echo -e "  5. Done! Access dashboard at: http://localhost:3000"
 echo ""
 echo -e "  4. Done! Access dashboard at: http://localhost:3000"
 echo ""

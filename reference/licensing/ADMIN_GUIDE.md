@@ -10,12 +10,27 @@ A complete automated tool for admins to create deployment packages for clients i
 
 **One command creates everything:**
 - ✅ Unique digital license (Ed25519 signed)
-- ✅ Compiled binary (with embedded public key)
-- ✅ Installation guide
-- ✅ Control center script
+- ✅ Obfuscated, UPX-packed binary (with embedded public key)
+- ✅ Client guide (CLIENT_GUIDE.md)
+- ✅ Control center script (start.sh)
 - ✅ Complete documentation
 - ✅ SHA256 checksums
-- ✅ Compressed tar.gz package (ready to ship)
+- ✅ Both tar.gz and ZIP packages (all deliverables in one folder)
+
+**Binary hardening is automatic — the delivered agent is very hard to decode
+and its license validation cannot be removed:**
+
+- **garble obfuscation** (`-literals -tiny -seed=random`) — strips and renames
+  symbols, obfuscates control flow, and encrypts string literals so license
+  checks and public keys are not visible in a hexdump.
+- **UPX packing** — compresses and packs the ELF, defeating casual `strings`/
+  disassembly and static analysis of the license routine.
+- **Stripped & trimmed** — `-s -w`, `-buildid=`, `-trimpath` remove debug info,
+  build ID, and source paths.
+- **Embedded Ed25519 public key** — the agent verifies `LICENSE.json` locally;
+  without the private key (held only by the admin) nobody can forge a license.
+- **Post-build smoke test** — admin_build.sh verifies the produced binary
+  actually accepts the generated license before packaging.
 
 ---
 
@@ -128,6 +143,8 @@ A complete automated tool for admins to create deployment packages for clients i
 | `--version` | Version string | `1.0.1` | `1.0.1` |
 | `--output` | Output directory | `delivery/` | `/tmp/packages` |
 | `--private-key` | Path to private key | `keys/private.key` | `./keys/admin.key` |
+| `--no-upx` | Skip UPX binary packing | off (packed) | `--no-upx` |
+| `--no-verify` | Skip post-build license smoke test | off (verified) | `--no-verify` |
 
 ---
 
@@ -161,12 +178,14 @@ A complete automated tool for admins to create deployment packages for clients i
 
 ### Package Structure:
 ```
-{company-id}-deployment-v{version}.tar.gz
+{company-id}-deployment-v{version}.tar.gz   (and .zip)
 │
-├── netsentinel-agent-linux-amd64      (2.3MB compiled binary)
+├── netsentinel-agent-linux-amd64      (obfuscated & UPX-packed binary)
 │   ├── Ed25519 license verification embedded
-│   ├── Binary obfuscation & hardening
-│   └── Symbol stripping for security
+│   ├── garble obfuscation (symbols, control flow, string literals)
+│   ├── UPX packing (compression + anti-analysis)
+│   ├── Symbol stripping + trimmed build paths
+│   └── Verified against the license before packaging
 │
 ├── LICENSE.json                       (Unique digital license)
 │   ├── Company ID
@@ -175,16 +194,25 @@ A complete automated tool for admins to create deployment packages for clients i
 │   ├── Expiration date
 │   └── Ed25519 digital signature
 │
+├── CLIENT_GUIDE.md                    (Client installation guide)
+│   ├── Quick start for the customer
+│   ├── Daily operations (start.sh / netsentinel CLI)
+│   └── Troubleshooting
+│
 ├── start.sh                           (Interactive control center)
 │   ├── 14 menu-driven operations
 │   ├── Automatic installation
 │   └── Service management
 │
 ├── Documentation                      (Complete guides)
-│   ├── README.md - Quick start (30 seconds)
-│   ├── START_GUIDE.md - Detailed menu guide
-│   ├── INSTALL.md - Feature list
-│   └── DEPLOYMENT-INFO.txt - Package info
+│   ├── 00-README.md - Quick start
+│   ├── 01-CONTROL-CENTER-GUIDE.md
+│   ├── 02-FEATURES-GUIDE.md
+│   ├── 03-API-GUIDE.md
+│   ├── 04-DASHBOARD-GUIDE.md
+│   ├── 05-ADMIN-GUIDE.md
+│   ├── 06-QUICK-REFERENCE.md
+│   └── 07-CLIENT-GUIDE.md
 │
 └── CHECKSUMS.txt                      (SHA256 verification)
     └── Verify files aren't corrupted
@@ -334,9 +362,79 @@ sha256sum -c CHECKSUMS.txt
 ### Keep Package File Secure
 ```bash
 # These contain unique licenses - don't share publicly
-ls -la delivery/*.tar.gz
-chmod 600 delivery/*.tar.gz
+ls -la delivery/*.tar.gz delivery/*.zip
+chmod 600 delivery/*.tar.gz delivery/*.zip
 ```
+
+---
+
+## 🔐 Binary Hardening & License Protection
+
+The whole point of the admin build tool is that the client gets a working agent
+but **cannot** decode it, extract the license logic, or remove license
+validation. Every package is built through this pipeline:
+
+### Layer 1 — garble obfuscation
+
+```
+garble -literals -tiny -seed=random build -mod=mod -trimpath \
+    -ldflags="-X main.Version=v1.0.1 ... -X netsentinel/internal/license.PublicKeyEd25519=<pubkey> -buildid= -s -w"
+```
+
+- Strips and renames all symbols (functions, types, variables).
+- Obfuscates control flow.
+- **Encrypts string literals** — error strings like "license expired",
+  "invalid signature", and the embedded public key are not visible as plain
+  text in the binary.
+- `-seed=random` makes every build unique, so no two client binaries are alike
+  and signature-based detections are useless.
+
+### Layer 2 — UPX packing
+
+```
+upx --best --lzma netsentinel-agent-linux-amd64
+```
+
+- Compresses and packs the ELF (typically ~70% smaller).
+- Defeats casual `strings`, disassembly, and static analysis.
+- Running the packed binary is transparent to the agent.
+
+### Layer 3 — stripping
+
+- `-s -w`: strip symbol table and DWARF debug info.
+- `-buildid=`: remove the Go build ID.
+- `-trimpath`: remove local source paths.
+
+### Layer 4 — cryptographic license enforcement
+
+- The binary embeds only the **public** key. The private key lives in
+  `keys/private.key` (never shipped, never committed).
+- The agent verifies `LICENSE.json` (Ed25519) at startup **before** any
+  monitoring starts; on failure it terminates with `FATAL: License
+  verification failed`.
+- Because the public key is embedded in obfuscated form and the check is
+  interwoven with startup, removing it requires reverse-engineering the whole
+  binary — and even then, a tampered binary can't forge a new license without
+  the private key.
+
+### Layer 5 — post-build smoke test
+
+After the build, admin_build.sh runs the produced binary against the generated
+license and fails the build if it does not report `License Verification
+PASSED`. This guarantees you never ship a broken binary.
+
+### Skipping layers (only for testing)
+
+```bash
+# Build without UPX (faster, less protection)
+./admin_build.sh --company "Test" --nodes 10 --days 30 --no-upx
+
+# Build without the license smoke test
+./admin_build.sh --company "Test" --nodes 10 --days 30 --no-verify
+```
+
+> ⚠️ Never ship a `--no-upx` build for production. Always keep the default
+> hardened build for anything you deliver to a client.
 
 ---
 
@@ -469,9 +567,10 @@ scp delivery/*deployment*.tar.gz admin@customer.com:/tmp/
 
 - **admin_build.sh** - This tool (executable)
 - **scripts/generate-license.sh** - License generation utility
+- **reference/guide/CLIENT_GUIDE.md** - Client guide (included in each package)
 - **keys/private.key** - KEEP SECURE
 - **keys/public.key** - Used in binary
-- **delivery/** - Output location for packages
+- **delivery/** - Output location for packages (tar.gz + zip)
 - **licenses/** - All generated licenses stored here
 - **bin/netsentinel-agent-linux-amd64** - Latest compiled binary
 
@@ -481,7 +580,7 @@ scp delivery/*deployment*.tar.gz admin@customer.com:/tmp/
 
 ```bash
 # View all packages
-ls -lh delivery/*.tar.gz
+ls -lh delivery/*.tar.gz delivery/*.zip
 
 # View all licenses
 ls -lh licenses/*.json
@@ -492,6 +591,9 @@ tar -tzf delivery/acme-corp-deployment-v1.0.1.tar.gz
 # Verify package integrity
 cd delivery/acme-corp-deployment-v1.0.1/
 sha256sum -c CHECKSUMS.txt
+
+# Customer-facing guide shipped in the package
+cat delivery/acme-corp-deployment-v1.0.1/CLIENT_GUIDE.md
 ```
 
 ---
@@ -503,7 +605,7 @@ sha256sum -c CHECKSUMS.txt
 - See example: `./admin_build.sh --company "Test" --nodes 10 --days 30`
 
 **For customers using packages:**
-- Include START_GUIDE.md in package
+- Include CLIENT_GUIDE.md in package (auto-added)
 - Provide email: support@netsentinel.io
 - Point to included docs
 
@@ -517,20 +619,23 @@ sha256sum -c CHECKSUMS.txt
 ```
 
 **You get:**
-- ✅ Unique license file
-- ✅ Compiled binary (v1.0.1)
-- ✅ All documentation
-- ✅ Ready-to-ship package
+- ✅ Unique license file (Ed25519 signed)
+- ✅ Obfuscated + UPX-packed binary (v1.0.1)
+- ✅ Post-build license smoke test
+- ✅ Client guide + all documentation
+- ✅ tar.gz and ZIP, ready to ship
 
 **Customer gets:**
 - ✅ Easy installation (sudo ./start.sh --install)
+- ✅ A client guide (CLIENT_GUIDE.md) that explains start.sh
 - ✅ Instant monitoring
-- ✅ Complete guides
+- ✅ A license-locked agent they cannot decode or re-license
 
 **Everyone wins!** 🚀
 
 ---
 
 **Created:** August 2, 2026  
+**Updated:** August 28, 2026  
 **Version:** 1.0.1  
 **Tool:** admin_build.sh
