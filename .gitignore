@@ -136,3 +136,7 @@ build/
 # CI/CD
 .github/workflows/*.log
 .gitlab-ci-runner/
+
+# Test deployment artifacts and issued test licenses
+delivery/
+licenses/
